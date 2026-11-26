@@ -1,0 +1,5 @@
+# personal: sound file (bring your own), local backups
+*.mp3
+*.bak-*
+.DS_Store
+.superpowers/
