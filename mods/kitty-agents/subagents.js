@@ -84,3 +84,14 @@ export function lastText(tail) {
   }
   return null;
 }
+
+// The rows under an agent, in order: each Herdr sub-agent (kids: [{t, lines}], depth first)
+// followed by its own Claude Code subagents, then the agent's own subagents last.
+// A subagent row's `lead` is the tree lines in front of its connector.
+export function treeRows(addr, kids, subsOf) {
+  const claude = (owner, lead) => (subsOf?.[owner] ?? []).map((sub, k, all) => ({ kind: "claude", sub, lead, last: k === all.length - 1 }));
+  return [
+    ...kids.flatMap((s) => [{ kind: "kid", s }, ...claude(s.t.address, [...s.lines.slice(0, -1), s.lines.at(-1) === "└" ? "" : "│"])]),
+    ...claude(addr, []),
+  ];
+}

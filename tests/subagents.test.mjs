@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 
-const { LIST_SCRIPT, parseSubagents, lastText } = await import(`${homedir()}/.config/herdr-app/mods/kitty-agents/subagents.js`);
+const { LIST_SCRIPT, parseSubagents, lastText, treeRows } = await import(`${homedir()}/.config/herdr-app/mods/kitty-agents/subagents.js`);
 
 const NOW = 1_800_000_000;
 const meta = (o) => JSON.stringify({ agentType: "general-purpose", description: "Review x", model: "opus", finished: false, ...o });
@@ -100,4 +100,18 @@ test("LIST_SCRIPT czyta ostatnie agents_killed z transkryptu rodzica", () => {
   mkdirSync(join(dir, "subagents"));
   const out = execFileSync("sh", ["-c", LIST_SCRIPT, "list", join(dir, "subagents"), parent], { encoding: "utf8" });
   assert.equal(out.trim(), "KILLED\t2027-01-15T09:00:00.000Z");
+});
+
+test("treeRows puts each Herdr child's Claude subagents right under it, one level deeper", () => {
+  const kids = [
+    { t: { address: "t2k" }, lines: ["├"] },
+    { t: { address: "t2m" }, lines: ["└"] },
+  ];
+  const subsOf = { top: [{ id: "x" }], t2k: [{ id: "a" }, { id: "b" }], t2m: [{ id: "c" }] };
+  const rows = treeRows("top", kids, subsOf);
+  assert.deepEqual(rows.map((r) => r.kind === "kid" ? r.s.t.address : `${r.sub.id}:${r.lead.join("")}:${r.last}`), [
+    "t2k", "a:│:false", "b:│:true",
+    "t2m", "c::true",
+    "x::true",
+  ]);
 });

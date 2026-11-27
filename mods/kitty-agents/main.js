@@ -3,7 +3,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { assign, catPath, variantOf } from "./cats.js";
-import { LIST_SCRIPT, parseSubagents, lastText } from "./subagents.js";
+import { LIST_SCRIPT, parseSubagents, lastText, treeRows } from "./subagents.js";
 import { markUnread, markRead, settle, isUnread } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
 import { assignSlots, addressOf } from "./slots.js";
@@ -258,7 +258,7 @@ export default class Agents extends View {
   }
 
   // A subagent's row under its agent: spinner while it works, ✓ for a while after.
-  claudeSubRow(t, sub, last, now) {
+  claudeSubRow(t, sub, last, now, indent = []) {
     const lead = last ? "└" : "├";
     const time = sub.running ? (sub.started ? duration(now - sub.started * 1000) : "") : duration(now - sub.finishedAt * 1000);
     return h_flex()
@@ -278,6 +278,8 @@ export default class Agents extends View {
         run("layout.select", { stack: "panel-body", child: "session" });
         run("layout.show", { id: "panel" });
       })
+      .children(indent.map((l) => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
+        .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))))
       .child(div().self_start().mt(-4).w(9).h(17).mr(6).flex_none().border_l(1.5).border_color(t.input)
         .border_b(1.5).rounded_bl(6))
       .child(sub.running
@@ -461,9 +463,10 @@ export default class Agents extends View {
       const subs = collapsed ? [] : this.tree(all, a.address);
       const r = row(a, i, subs);
       if (this.folded.has(a.address)) return [r];
-      const claude = collapsed ? [] : this.claudeSubs[a.address] ?? [];
-      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority)),
-        ...claude.map((sub, k) => this.claudeSubRow(t, sub, k === claude.length - 1, Date.now()))];
+      if (collapsed) return [r];
+      return [r, ...treeRows(a.address, subs, this.claudeSubs).map((x) => x.kind === "kid"
+        ? this.subRow(t, x.s, shown, byPriority)
+        : this.claudeSubRow(t, x.sub, x.last, Date.now(), x.lead))];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
