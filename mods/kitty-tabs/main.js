@@ -1,6 +1,15 @@
 import { View, div, svg, image } from "gpui-kit";
-import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, shared, layout, settings } from "herdr";
+import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
+import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, props } from "herdr";
+import { COLORS, hexOf, addToNewGroup, addToGroup, removeFromGroup, renameGroup, recolorGroup, toggleCollapsed, ungroup, prune, layoutBar, moveIndex } from "./groups.js";
+
+// kitty: Chrome-style tab groups (see groups.js), kept per space in shared state.
+const GROUPS = "kitty.tabGroups";
+const groupsState = () => shared(GROUPS) ?? {};
+const tabsOf = (spaceId) => spaces().find((s) => s.id === spaceId)?.tabs ?? [];
+const groupName = (g) => g?.name || "Group";
+// Dark text reads on all of Chrome's light group colors.
+const ON_COLOR = "#202124";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -28,7 +37,21 @@ function label(tab, lead) {
 }
 
 export default class Tabs extends View {
-  init() {
+  init(_props, cx) {
+    // Popups this mod serves for itself (tab menu, group menu, group name).
+    const p = props() ?? {};
+    if (p.groupName) {
+      const sp = groupsState()[p.groupName.space];
+      const current = sp?.groups?.find((g) => g.id === p.groupName.group)?.name ?? "";
+      this.input = InputState.new({ placeholder: "Name this group", value: current });
+      if (current) this.input.set_selected_range({ start: 0, end: current.length });
+      this.input.on("submit", () => this.saveName());
+      this.input.focus();
+      cx.timer.after(300, () => this.input.focus());
+      this.handle = cx.focus_handle();
+      return;
+    }
+    if (p.tabMenu || p.groupMenu) return;
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
@@ -87,12 +110,128 @@ export default class Tabs extends View {
     localStorage.setItem("panels", JSON.stringify(this.panels));
   }
 
-  render() {
+  // --- tab groups: popups ------------------------------------------------
+
+  menuItem(t, id, label, action, opts = {}) {
+    return h_flex().id(id).h(30).px(8).gap(9).rounded(7).items_center().flex_none()
+      .text_color(opts.danger ? "#f85149" : t.foreground).hover((el) => el.bg(t.hover)).cursor_pointer()
+      .on_click(action)
+      .child(div().size(10).flex_none().rounded(5).bg(opts.dot ?? "#00000000"))
+      .child(div().flex_1().min_w(0).truncate().child(label));
+  }
+
+  separator(t) {
+    return div().h(1).my(4).mx(4).flex_none().bg(t.border);
+  }
+
+  // Puts tabId next to the rest of its group, so Ctrl+Tab order matches the bar.
+  moveNextToGroup(state, spaceId, tabId) {
+    const index = moveIndex(tabsOf(spaceId), state[spaceId], tabId);
+    if (index != null) run("tab.move", { id: tabId, index });
+  }
+
+  openNameEditor(spaceId, groupId) {
+    openOverlay({ mod: "kitty-tabs", kind: "dialog", width: 340, height: 170, props: { groupName: { space: spaceId, group: groupId } } });
+  }
+
+  tabMenu(t, { tab, space }) {
+    const state = groupsState();
+    const sp = state[space] ?? { groups: [], tabs: {} };
+    const mine = sp.tabs?.[tab];
+    const close = () => closeOverlay(props().overlay); // last: closing first would cancel the rest
+    const others = (sp.groups ?? []).filter((g) => g.id !== mine);
+    return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
+      .child(this.menuItem(t, "tm-rename", "Rename", () => { run("tab.rename", { id: tab }); close(); }))
+      .child(this.menuItem(t, "tm-new", "New tab", () => { run("tab.new", { space }); close(); }))
+      .child(this.menuItem(t, "tm-close", "Close", () => { run("tab.close", { id: tab }); close(); }))
+      .child(this.separator(t))
+      .child(this.menuItem(t, "tm-newgroup", "Add to new group", () => {
+        const r = addToNewGroup(state, space, tab, Date.now());
+        setShared(GROUPS, r.state);
+        this.moveNextToGroup(r.state, space, tab);
+        this.openNameEditor(space, r.groupId);
+        close();
+      }))
+      .children(others.map((g) => this.menuItem(t, `tm-add-${g.id}`, `Add to ${groupName(g)}`, () => {
+        const next = addToGroup(state, space, tab, g.id);
+        setShared(GROUPS, next);
+        this.moveNextToGroup(next, space, tab);
+        close();
+      }, { dot: hexOf(g.color) })))
+      .when(Boolean(mine), (el) => el.child(this.menuItem(t, "tm-remove", "Remove from group", () => {
+        setShared(GROUPS, removeFromGroup(state, space, tab));
+        close();
+      })));
+  }
+
+  groupMenu(t, { space, group }, cx) {
+    const state = groupsState();
+    const sp = state[space] ?? { groups: [], tabs: {} };
+    const g = (sp.groups ?? []).find((x) => x.id === group);
+    if (!g) return div();
+    const members = Object.keys(sp.tabs ?? {}).filter((id) => sp.tabs[id] === group);
+    const close = () => closeOverlay(props().overlay);
+    return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
+      .child(this.menuItem(t, "gm-rename", "Rename group", () => { this.openNameEditor(space, group); close(); }, { dot: hexOf(g.color) }))
+      .child(h_flex().px(8).py(6).gap(7).flex_none().children(COLORS.map((c) =>
+        div().id(`gm-color-${c.id}`).size(18).rounded(9).bg(c.hex).cursor_pointer()
+          .border_2().border_color(c.id === g.color ? t.foreground : "#00000000")
+          .on_click(() => { setShared(GROUPS, recolorGroup(state, space, group, c.id)); close(); }))))
+      .child(this.separator(t))
+      .child(this.menuItem(t, "gm-ungroup", "Ungroup", () => { setShared(GROUPS, ungroup(state, space, group)); close(); }))
+      .child(this.menuItem(t, "gm-close", this.confirmClose ? `Close ${members.length} ${members.length === 1 ? "tab" : "tabs"}?` : "Close group", (_e, ecx) => {
+        if (!this.confirmClose) { this.confirmClose = true; ecx.notify(); return; }
+        for (const id of members) run("tab.close", { id, confirmed: true });
+        close();
+      }, { danger: Boolean(this.confirmClose) }));
+  }
+
+  saveName() {
+    const p = props().groupName;
+    setShared(GROUPS, renameGroup(groupsState(), p.space, p.group, this.input.value()));
+    closeOverlay(props().overlay);
+  }
+
+  nameEditor(t) {
+    const button = (id, text, primary, action) => h_flex().id(id).h(30).px(14).items_center().rounded(8)
+      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium().cursor_pointer()
+      .hover((s) => s.opacity(0.88)).on_click(action).child(text);
+    return v_flex().id("group-name").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
+      .w_full().p(16).gap(12).bg(t.popover).text_color(t.foreground)
+      .child(div().text_size(14).font_semibold().child("Group name"))
+      .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent ?? t.input).bg(t.background).text_size(12.8).text_color(t.foreground))
+      .child(h_flex().gap(8).justify_end()
+        .child(button("gn-cancel", "Cancel", false, () => closeOverlay(props().overlay)))
+        .child(button("gn-save", "Save", true, () => this.saveName())));
+  }
+
+  render(cx) {
     const t = theme();
+    const p = props() ?? {};
+    if (p.tabMenu) return this.tabMenu(t, p.tabMenu);
+    if (p.groupMenu) return this.groupMenu(t, p.groupMenu, cx);
+    if (p.groupName) return this.nameEditor(t);
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
-    const active = shown.findIndex(tab => tab.active);
-    const selected = shown[active]?.id;
+    // kitty: groups. Forget closed tabs (and emptied groups), then lay the bar out.
+    const allGroups = groupsState();
+    if (space) {
+      const pruned = prune(allGroups, space.id, shown.map((x) => x.id));
+      if (pruned !== allGroups) cx.spawn(async () => setShared(GROUPS, pruned));
+    }
+    const spaceGroups = space ? allGroups[space.id] : null;
+    const items = layoutBar(shown, spaceGroups);
+    const active = items.findIndex((x) => x.kind === "tab" && x.tab.active);
+    const selected = items[active]?.tab?.id;
+    // Folding a group shortens the bar: start over from the left, then bring the active tab in.
+    const shape = items.map((x) => (x.kind === "chip" ? `g:${x.group.id}` : x.tab.id)).join(",");
+    if (this.shape !== undefined && shape !== this.shape) {
+      this.scroll.scroll_to_item(0);
+      if (active >= 0) this.scroll.scroll_to_item(active);
+    }
+    this.shape = shape;
     if (selected !== this.selected || active !== this.selectedIndex) {
       this.selected = selected;
       this.selectedIndex = active;
@@ -101,13 +240,15 @@ export default class Tabs extends View {
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
-    const item = (c, i) => {
+    // pos: place among the bar's items (for scrolling); i: place among the space's tabs (for dragging).
+    const item = (c, pos, group) => {
+      const i = shown.indexOf(c);
       const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
       const program = lead?.program;
       const name = label(c, lead);
       return h_flex().id(`tab-${c.id}`).h(29).px(10).gap(7).rounded(7).items_center().flex_none().text_size(12.8)
         // A rename or status dot on this or an earlier tab can push the active one out.
-        .when(i <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
+        .when(pos <= active, el => el.on_size_change((_size, cx) => { this.scroll.scroll_to_item(active); cx.notify(); }))
         .border(1).border_color(c.active ? t.border : t.chrome).bg(c.active ? t.raised : t.chrome).text_color(c.active ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = i; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
@@ -118,12 +259,35 @@ export default class Tabs extends View {
         })
         // Middle click closes the tab, like in a browser.
         .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          const n = (spaceGroups?.groups ?? []).filter((g) => g.id !== spaceGroups?.tabs?.[c.id]).length + (spaceGroups?.tabs?.[c.id] ? 1 : 0);
+          openOverlay({ mod: "kitty-tabs", kind: "popup", width: 220, height: 10 + 9 + 30 * (4 + n), props: { tabMenu: { tab: c.id, space: space.id } } });
+        })
+        // A tab in a group carries the group's color underneath, like Chrome.
+        .when(Boolean(group), el => el.relative().child(div().absolute().left(6).right(6).bottom(-1).h(2).rounded(1).bg(hexOf(group.color))))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
+    };
+    // A group's label: click folds or unfolds it, right click edits it.
+    const chip = ({ group: g, count, status }) => {
+      const bg = hexOf(g.color);
+      return h_flex().id(`grp-${g.id}`).h(22).px(8).gap(5).rounded(6).items_center().flex_none()
+        .bg(bg).text_color(ON_COLOR).text_size(12).font_semibold().cursor_pointer()
+        .hover(s => s.opacity(0.85))
+        .on_mouse_down("left", stop)
+        .on_click(() => setShared(GROUPS, toggleCollapsed(groupsState(), space.id, g.id)))
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          openOverlay({ mod: "kitty-tabs", kind: "popup", width: 236, height: 10 + 9 + 30 * 3 + 30, props: { groupMenu: { space: space.id, group: g.id } } });
+        })
+        .when(Boolean(g.name), el => el.child(div().max_w(140).truncate().child(g.name)))
+        .when(g.collapsed || !g.name, el => el.child(div().text_size(11).opacity(0.75).child(String(count))))
+        .when(g.collapsed && status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(ON_COLOR).spin(900)))
+        .when(g.collapsed && (status === "blocked" || status === "done"), el => el.child(div().size(7).rounded(4).bg(t[status]).border_1().border_color(ON_COLOR)));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
@@ -149,7 +313,7 @@ export default class Tabs extends View {
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
-        .children(shown.map(item)))
+        .children(items.map((x, pos) => (x.kind === "chip" ? chip(x) : item(x.tab, pos, x.group)))))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
