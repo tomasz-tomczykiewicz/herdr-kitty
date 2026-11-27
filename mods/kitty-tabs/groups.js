@@ -136,3 +136,37 @@ export function normalizeMove(tabs, spaceState) {
   const k = want.findIndex((id, i) => tabs[i]?.id !== id);
   return k < 0 ? null : { id: want[k], index: k + 1 };
 }
+
+// Dragging a whole group onto targetId: the `tab.move` calls (1 = first), in order, that put
+// the group after the target (dragged right) or before it (dragged left). A target inside
+// another group counts as that whole group, so it isn't split. [] when there's nothing to do.
+export function groupMoves(tabs, spaceState, groupId, targetId) {
+  const sp = spaceState && spaceState.tabs ? spaceState : EMPTY;
+  const ids = tabs.map((t) => t.id);
+  const members = ids.filter((id) => sp.tabs[id] === groupId);
+  const target = ids.indexOf(targetId);
+  if (!members.length || target < 0 || sp.tabs[targetId] === groupId) return [];
+  const other = sp.tabs[targetId];
+  const span = other ? ids.map((id, i) => (sp.tabs[id] === other ? i : -1)).filter((i) => i >= 0) : [target];
+  const right = target > ids.indexOf(members[0]);
+  if (right) {
+    const to = span[span.length - 1] + 1;
+    return members.map((id) => ({ id, index: to }));
+  }
+  const to = span[0] + 1;
+  return [...members].reverse().map((id) => ({ id, index: to }));
+}
+
+// Dropping one tab on targetId: → { move: {id, index} (1 = first), leave } or null.
+// It lands where the target was; a target in another group counts as that whole group
+// (the tab goes beside it, never inside); a grouped tab dropped outside its group leaves it.
+export function tabMove(tabs, spaceState, dragId, targetId) {
+  const sp = spaceState && spaceState.tabs ? spaceState : EMPTY;
+  const ids = tabs.map((t) => t.id);
+  const from = ids.indexOf(dragId), target = ids.indexOf(targetId);
+  if (from < 0 || target < 0 || from === target) return null;
+  const mine = sp.tabs[dragId], theirs = sp.tabs[targetId];
+  const span = theirs && theirs !== mine ? ids.map((id, i) => (sp.tabs[id] === theirs ? i : -1)).filter((i) => i >= 0) : [target];
+  const index = target > from ? span[span.length - 1] + 1 : span[0] + 1;
+  return { move: { id: dragId, index }, leave: Boolean(mine) && theirs !== mine };
+}

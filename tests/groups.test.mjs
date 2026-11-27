@@ -109,3 +109,41 @@ test("normalizeMove: pierwszy tab.move, po którym prawdziwa kolejność zgadza 
   // tab wyjęty z grupy, który został w środku: [a, b, c] z grupą {a, c}
   assert.deepEqual(G.normalizeMove(["a", "b", "c"].map((id) => tab(id)), { groups: [{ id: "g1", name: "", color: "grey", collapsed: false }], tabs: { a: "g1", c: "g1" } }), { id: "c", index: 2 });
 });
+
+test("groupMoves: cała grupa za cel (w prawo) albo przed cel (w lewo), ruchy po kolei", () => {
+  const sp = { groups: [{ id: "g1", name: "", color: "grey", collapsed: false }, { id: "g2", name: "", color: "red", collapsed: false }], tabs: { G1: "g1", G2: "g1", x: "g2", y: "g2" } };
+  const tabs = (ids) => ids.map((id) => tab(id));
+  const apply = (ids, moves) => { const o = [...ids]; for (const m of moves) { o.splice(o.indexOf(m.id), 1); o.splice(m.index - 1, 0, m.id); } return o; };
+  // w prawo na zwykły tab b → grupa za b
+  let ids = ["G1", "G2", "a", "b"];
+  assert.deepEqual(apply(ids, G.groupMoves(tabs(ids), sp, "g1", "b")), ["a", "b", "G1", "G2"]);
+  // w lewo na a → grupa przed a
+  ids = ["a", "b", "G1", "G2"];
+  assert.deepEqual(apply(ids, G.groupMoves(tabs(ids), sp, "g1", "a")), ["G1", "G2", "a", "b"]);
+  // cel w innej grupie: nie rozbija jej (w prawo → za całą g2, w lewo → przed całą g2)
+  ids = ["G1", "G2", "x", "y", "c"];
+  assert.deepEqual(apply(ids, G.groupMoves(tabs(ids), sp, "g1", "x")), ["x", "y", "G1", "G2", "c"]);
+  ids = ["c", "x", "y", "G1", "G2"];
+  assert.deepEqual(apply(ids, G.groupMoves(tabs(ids), sp, "g1", "y")), ["c", "G1", "G2", "x", "y"]);
+  // cel we własnej grupie albo nieznany: nic
+  assert.deepEqual(G.groupMoves(tabs(["G1", "G2", "a"]), sp, "g1", "G2"), []);
+  assert.deepEqual(G.groupMoves(tabs(["G1", "G2", "a"]), sp, "g1", "zz"), []);
+});
+
+test("tabMove: tab na cel; obca grupa jako całość; wyjście z własnej grupy", () => {
+  const sp = { groups: [{ id: "g1", name: "", color: "grey", collapsed: false }, { id: "g2", name: "", color: "red", collapsed: false }], tabs: { G1: "g1", G2: "g1", x: "g2", y: "g2" } };
+  const tabs = (ids) => ids.map((id) => tab(id));
+  // zwykły tab w prawo i w lewo (pozycja celu, jak dotąd)
+  assert.deepEqual(G.tabMove(tabs(["a", "b", "c"]), sp, "a", "c"), { move: { id: "a", index: 3 }, leave: false });
+  assert.deepEqual(G.tabMove(tabs(["a", "b", "c"]), sp, "c", "a"), { move: { id: "c", index: 1 }, leave: false });
+  // na członka obcej grupy: obok całej grupy, nie w środek
+  assert.deepEqual(G.tabMove(tabs(["a", "x", "y", "b"]), sp, "a", "x"), { move: { id: "a", index: 3 }, leave: false });
+  assert.deepEqual(G.tabMove(tabs(["b", "x", "y", "a"]), sp, "a", "y"), { move: { id: "a", index: 2 }, leave: false });
+  // w obrębie własnej grupy: zwykłe przesunięcie, zostaje w grupie
+  assert.deepEqual(G.tabMove(tabs(["G1", "G2", "a"]), sp, "G1", "G2"), { move: { id: "G1", index: 2 }, leave: false });
+  // członek wyciągnięty poza swoją grupę: opuszcza ją
+  assert.deepEqual(G.tabMove(tabs(["G1", "G2", "a"]), sp, "G2", "a"), { move: { id: "G2", index: 3 }, leave: true });
+  // na siebie / nieznany: null
+  assert.equal(G.tabMove(tabs(["a", "b"]), sp, "a", "a"), null);
+  assert.equal(G.tabMove(tabs(["a", "b"]), sp, "a", "zz"), null);
+});
