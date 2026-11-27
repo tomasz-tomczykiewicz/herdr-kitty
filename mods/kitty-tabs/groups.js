@@ -75,8 +75,9 @@ export function ungroup(state, spaceId, groupId) {
 }
 
 // Forgets tabs that are gone (closed anywhere) and the groups they emptied.
+// An empty list is a momentary gap in the data (a space always has a tab): keep everything.
 export function prune(state, spaceId, tabIds) {
-  if (!state || typeof state !== "object" || !(spaceId in state)) return state;
+  if (!state || typeof state !== "object" || !(spaceId in state) || !tabIds.length) return state;
   const sp = spaceOf(state, spaceId);
   const live = new Set(tabIds);
   const tabs = Object.fromEntries(Object.entries(sp.tabs).filter(([t]) => live.has(t)));
@@ -123,4 +124,15 @@ export function moveIndex(tabs, spaceState, tabId) {
   const x = tabs.findIndex((t) => t.id === tabId);
   const last = Math.max(...at.filter((i) => i !== x));
   return x < last ? last + 1 : last + 2;
+}
+
+// The first `tab.move` (1 = first) that brings the real tab order (what Ctrl+Tab follows)
+// closer to the bar's order, folded groups counted as open; null when they already match.
+// Apply one move per render: each fixes one more position, so it settles.
+export function normalizeMove(tabs, spaceState) {
+  if (!spaceState || !Array.isArray(spaceState.groups) || !spaceState.groups.length) return null;
+  const open = { ...spaceState, groups: spaceState.groups.map((g) => ({ ...g, collapsed: false })) };
+  const want = layoutBar(tabs, open).filter((x) => x.kind === "tab").map((x) => x.tab.id);
+  const k = want.findIndex((id, i) => tabs[i]?.id !== id);
+  return k < 0 ? null : { id: want[k], index: k + 1 };
 }

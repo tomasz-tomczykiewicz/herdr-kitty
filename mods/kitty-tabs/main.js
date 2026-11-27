@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, props } from "herdr";
-import { COLORS, hexOf, addToNewGroup, addToGroup, removeFromGroup, renameGroup, recolorGroup, toggleCollapsed, ungroup, prune, layoutBar, moveIndex } from "./groups.js";
+import { COLORS, hexOf, addToNewGroup, addToGroup, removeFromGroup, renameGroup, recolorGroup, toggleCollapsed, ungroup, prune, layoutBar, moveIndex, normalizeMove } from "./groups.js";
 
 // kitty: Chrome-style tab groups (see groups.js), kept per space in shared state.
 const GROUPS = "kitty.tabGroups";
@@ -218,8 +218,20 @@ export default class Tabs extends View {
     // kitty: groups. Forget closed tabs (and emptied groups), then lay the bar out.
     const allGroups = groupsState();
     if (space) {
-      const pruned = prune(allGroups, space.id, shown.map((x) => x.id));
-      if (pruned !== allGroups) cx.spawn(async () => setShared(GROUPS, pruned));
+      const ids = shown.map((x) => x.id);
+      // Recomputed when it runs, so a change made in between isn't overwritten.
+      if (prune(allGroups, space.id, ids) !== allGroups) cx.spawn(async () => {
+        const cur = groupsState(), next = prune(cur, space.id, ids);
+        if (next !== cur) setShared(GROUPS, next);
+      });
+      // Keep the real order (Ctrl+Tab, drag) in step with the bar: one move per render,
+      // never the same move twice within 2 s, so it can't fight a drag or loop.
+      const move = normalizeMove(shown, allGroups[space.id]);
+      const key = move && `${move.id}@${move.index}`;
+      if (move && !(this.lastMove?.key === key && Date.now() - this.lastMove.at < 2000)) {
+        this.lastMove = { key, at: Date.now() };
+        cx.spawn(async () => run("tab.move", move));
+      }
     }
     const spaceGroups = space ? allGroups[space.id] : null;
     const items = layoutBar(shown, spaceGroups);

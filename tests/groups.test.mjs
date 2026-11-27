@@ -90,3 +90,22 @@ test("moveIndex: pozycja 1-based tuż za ostatnim członkiem; null gdy grupa ju�
   // sam w grupie
   assert.equal(G.moveIndex(tabs, sp({ b: "g1" }), "b"), null);
 });
+
+test("prune: pusta lista tabów (chwilowy brak danych) niczego nie kasuje", () => {
+  const st = G.addToNewGroup({}, S, "a", 1).state;
+  assert.equal(G.prune(st, S, []), st);
+});
+
+test("normalizeMove: pierwszy tab.move, po którym prawdziwa kolejność zgadza się z paskiem", () => {
+  const sp = { groups: [{ id: "g1", name: "", color: "grey", collapsed: true }], tabs: { a: "g1", c: "g1" } };
+  const tabs = ["a", "b", "c", "d"].map((id) => tab(id));
+  // pasek: chip a c | b d → c musi stanąć na pozycji 2 (zwinięcie nie ma znaczenia)
+  assert.deepEqual(G.normalizeMove(tabs, sp), { id: "c", index: 2 });
+  // po ruchu kolejność już się zgadza
+  const after = ["a", "c", "b", "d"].map((id) => tab(id));
+  assert.equal(G.normalizeMove(after, sp), null);
+  // bez grup: nic
+  assert.equal(G.normalizeMove(tabs, undefined), null);
+  // tab wyjęty z grupy, który został w środku: [a, b, c] z grupą {a, c}
+  assert.deepEqual(G.normalizeMove(["a", "b", "c"].map((id) => tab(id)), { groups: [{ id: "g1", name: "", color: "grey", collapsed: false }], tabs: { a: "g1", c: "g1" } }), { id: "c", index: 2 });
+});

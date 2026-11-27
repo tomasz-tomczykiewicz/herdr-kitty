@@ -19,7 +19,7 @@ cp "$HOME/.claude/kitty-statusline.sh" "$REPO/statusline/kitty-statusline.sh"
 
 # Nothing personal goes public: stop if a home path slipped in.
 # Only files git would commit (tracked or new, not ignored).
-if (cd "$REPO" && git ls-files -co --exclude-standard -z | xargs -0 grep -Il -e "$HOME" -e "$(whoami)" --); then
+if git -C "$REPO" grep -I -l --untracked -e "$HOME" -e "$(whoami)"; then
   echo "sync.sh: the files above contain your home path or user name; fix them before committing." >&2
   exit 1
 fi

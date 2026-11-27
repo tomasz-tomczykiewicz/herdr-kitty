@@ -175,16 +175,6 @@
         }
       ],
       "resizable": false
-    },
-    {
-      "id": "b2901c6ec77c1264229e51a6a9d41dc20",
-      "type": "block",
-      "content": {
-        "mod": "zz-groups"
-      },
-      "size": {
-        "px": 320
-      }
     }
   ],
   "background": "canvas",
