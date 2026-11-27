@@ -147,3 +147,20 @@ test("tabMove: tab na cel; obca grupa jako całość; wyjście z własnej grupy"
   assert.equal(G.tabMove(tabs(["a", "b"]), sp, "a", "a"), null);
   assert.equal(G.tabMove(tabs(["a", "b"]), sp, "a", "zz"), null);
 });
+
+test("liveTarget: slot przeskakuje dopiero za połową sąsiada, w kierunku ruchu", () => {
+  const keys = ["t:a", "g:g1", "t:G1", "t:G2", "t:b", "t:c"];
+  // przeciągany tab b (indeks 4)
+  assert.equal(G.liveTarget(keys, ["t:b"], "t:c", 0.6), "t:c");
+  assert.equal(G.liveTarget(keys, ["t:b"], "t:c", 0.4), null);
+  assert.equal(G.liveTarget(keys, ["t:b"], "t:G2", 0.4), "t:G2");
+  assert.equal(G.liveTarget(keys, ["t:b"], "t:G2", 0.6), null);
+  assert.equal(G.liveTarget(keys, ["t:b"], "t:b", 0.9), null);
+  // przeciągana grupa g1 (chip + 2 taby): jednostka to indeksy 1..3
+  const unit = ["g:g1", "t:G1", "t:G2"];
+  assert.equal(G.liveTarget(keys, unit, "t:G1", 0.9), null);
+  assert.equal(G.liveTarget(keys, unit, "t:b", 0.7), "t:b");
+  assert.equal(G.liveTarget(keys, unit, "t:a", 0.3), "t:a");
+  assert.equal(G.liveTarget(keys, unit, "t:a", 0.7), null);
+  assert.equal(G.liveTarget(keys, unit, "t:zz", 0.7), null);
+});

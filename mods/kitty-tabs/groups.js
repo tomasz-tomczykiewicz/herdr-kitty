@@ -170,3 +170,16 @@ export function tabMove(tabs, spaceState, dragId, targetId) {
   const index = target > from ? span[span.length - 1] + 1 : span[0] + 1;
   return { move: { id: dragId, index }, leave: Boolean(mine) && theirs !== mine };
 }
+
+// Live dragging: the pointer is over overKey at `fraction` (0 = its left edge, 1 = right).
+// The dragged unit (a tab, or a group's label and its shown tabs) takes that item's place
+// once the pointer passes its middle in the direction of travel. → overKey or null.
+export function liveTarget(keys, unitKeys, overKey, fraction) {
+  if (unitKeys.includes(overKey)) return null;
+  const over = keys.indexOf(overKey);
+  const at = unitKeys.map((k) => keys.indexOf(k)).filter((i) => i >= 0);
+  if (over < 0 || !at.length) return null;
+  if (over > Math.max(...at) && fraction > 0.5) return overKey;
+  if (over < Math.min(...at) && fraction < 0.5) return overKey;
+  return null;
+}

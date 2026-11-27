@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, props } from "herdr";
-import { COLORS, hexOf, addToNewGroup, addToGroup, removeFromGroup, renameGroup, recolorGroup, toggleCollapsed, ungroup, prune, layoutBar, moveIndex, normalizeMove, groupMoves, tabMove } from "./groups.js";
+import { COLORS, hexOf, addToNewGroup, addToGroup, removeFromGroup, renameGroup, recolorGroup, toggleCollapsed, ungroup, prune, layoutBar, moveIndex, normalizeMove, groupMoves, tabMove, liveTarget } from "./groups.js";
 
 // kitty: Chrome-style tab groups (see groups.js), kept per space in shared state.
 const GROUPS = "kitty.tabGroups";
@@ -53,7 +53,6 @@ export default class Tabs extends View {
     }
     if (p.tabMenu || p.groupMenu) return;
     this.drag = null; // { kind: "tab" | "group", id, x, moved } while the mouse is down on a tab or a group label
-    this.over = null; // the item under the pointer while dragging: "t:<tab>" or "g:<group>"
     this.scroll = ScrollHandle.new();
     try { this.panels = JSON.parse(localStorage.getItem("panels") ?? "{}"); } catch { this.panels = {}; }
     if (!this.panels || typeof this.panels !== "object" || Array.isArray(this.panels)) this.panels = {};
@@ -253,38 +252,75 @@ export default class Tabs extends View {
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", stop).on_click(action).child(label);
-    // Dragging: the picked tab or group lifts, a line shows where it lands.
-    const dragKey = this.drag ? (this.drag.kind === "tab" ? `t:${this.drag.id}` : `g:${this.drag.id}`) : null;
+    // Dragging, Chrome style: the picked tab (or a group's label with its tabs) follows the
+    // pointer on top of the bar; its place in the bar is an empty slot that moves live once
+    // the pointer passes the middle of a neighbor (liveTarget).
     const keyOf = (x) => (x.kind === "chip" ? `g:${x.group.id}` : `t:${x.tab.id}`);
-    const dragPos = dragKey ? items.findIndex((x) => keyOf(x) === dragKey) : -1;
-    const lifted = (x) => Boolean(this.drag?.moved) && (keyOf(x) === dragKey || (this.drag.kind === "group" && x.kind === "tab" && x.group?.id === this.drag.id));
-    const press = (kind, id, e) => { this.drag = { kind, id, x: e.position.x, moved: false }; this.over = kind === "tab" ? `t:${id}` : `g:${id}`; };
-    const hover = (key) => (e, cx) => {
-      const d = this.drag;
-      if (!d) return;
-      const moved = d.moved || Math.abs(e.position.x - d.x) > 4;
-      if (moved !== d.moved || this.over !== key) { d.moved = moved; this.over = key; cx.notify(); }
-    };
+    const keys = items.map(keyOf);
+    const d = this.drag;
+    const inUnit = (x) => Boolean(d) && (d.kind === "tab"
+      ? x.kind === "tab" && x.tab.id === d.id
+      : (x.kind === "chip" ? x.group.id === d.id : x.group?.id === d.id));
+    const unitKeys = d ? items.filter(inUnit).map(keyOf) : [];
     const firstOf = (groupId) => shown.find((x) => spaceGroups?.tabs?.[x.id] === groupId)?.id ?? null;
-    // Drop on a tab (targetId) or on a group label (its first tab): reorder, and for a tab
-    // pulled out of its group, leave the group. Returns true when something moved.
-    const drop = (targetId) => {
-      const d = this.drag;
-      if (!d?.moved || !targetId) return false;
-      if (d.kind === "group") {
-        const moves = groupMoves(shown, spaceGroups, d.id, targetId);
-        for (const m of moves) run("tab.move", m);
-        return moves.length > 0;
-      }
-      const r = tabMove(shown, spaceGroups, d.id, targetId);
-      if (!r) return false;
-      if (r.leave) setShared(GROUPS, removeFromGroup(groupsState(), space.id, d.id));
-      run("tab.move", r.move);
-      return true;
+    const press = (kind, id, e) => {
+      this.drag = { kind, id, x: e.position.x, grab: e.local_position?.x ?? 0, top: e.bounds?.y ?? null, moved: false, waitShape: null, waitAt: 0 };
     };
-    const lift = (el, x) => el.when(lifted(x), (el) => el.top(-3).shadow_md().opacity(0.92));
-    const marker = (el, x, pos) => el.when(Boolean(this.drag?.moved) && this.over === keyOf(x) && !lifted(x) && dragPos >= 0, (el) =>
-      el.child(div().absolute().top(3).bottom(3).w(2).rounded(1).bg(t.accent ?? "#3b82f6").when(pos > dragPos, (l) => l.right(-3)).when(pos < dragPos, (l) => l.left(-3))));
+    // The dragged unit takes the target's place now (a tab pulled out of its group leaves it).
+    const step = (targetKey) => {
+      const dd = this.drag;
+      const targetId = targetKey.startsWith("g:") ? firstOf(targetKey.slice(2)) : targetKey.slice(2);
+      if (!targetId) return;
+      if (dd.kind === "group") {
+        const moves = groupMoves(shown, spaceGroups, dd.id, targetId);
+        if (!moves.length) return;
+        for (const m of moves) run("tab.move", m);
+      } else {
+        const r = tabMove(shown, spaceGroups, dd.id, targetId);
+        if (!r) return;
+        if (r.leave) setShared(GROUPS, removeFromGroup(groupsState(), space.id, dd.id));
+        run("tab.move", r.move);
+      }
+      dd.waitShape = shape; dd.waitAt = Date.now();
+    };
+    const hover = (key) => (e, cx) => {
+      const dd = this.drag;
+      if (!dd) return;
+      if (!dd.moved && Math.abs(e.position.x - dd.x) > 4) { dd.moved = true; cx.notify(); }
+      if (!dd.moved) return;
+      // One move at a time: wait until the last one shows in the bar.
+      if (dd.waitShape === shape && Date.now() - dd.waitAt < 600) return;
+      const b = e.bounds;
+      const target = b && b.width > 0 ? liveTarget(keys, unitKeys, key, (e.position.x - b.x) / b.width) : null;
+      if (target) step(target);
+    };
+    const end = (cx) => { this.drag = null; this.pointer = null; cx.notify(); };
+    // The dragged unit's place in the bar: an empty slot of the same size.
+    const slot = (el, x) => el.when(Boolean(d?.moved) && inUnit(x), (el) => el.opacity(0.15));
+    // What follows the pointer: a copy of the tab, or of the group's label with its tab count.
+    const ghost = () => {
+      const dd = this.drag, rb = this.rootB;
+      if (!dd?.moved || !this.pointer || !rb) return null;
+      const left = this.pointer.x - dd.grab - rb.x;
+      const top = (dd.top ?? rb.y + 6) - rb.y - 3;
+      if (dd.kind === "tab") {
+        const c = shown.find((x) => x.id === dd.id);
+        if (!c) return null;
+        const lead = panes().find(p => p.tab === c.id && p.program?.agent) ?? panes().find(p => p.tab === c.id);
+        const program = lead?.program;
+        return div().absolute().left(left).top(top).child(h_flex().h(29).px(10).gap(7).rounded(7).items_center().text_size(12.8)
+          .bg(t.raised).border(1).border_color(t.border).text_color(t.foreground).shadow_lg()
+          .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
+          .child(div().max_w(170).truncate().child(label(c, lead))));
+      }
+      const g = spaceGroups?.groups?.find((x) => x.id === dd.id);
+      if (!g) return null;
+      const n = shown.filter((x) => spaceGroups.tabs[x.id] === g.id).length;
+      return div().absolute().left(left).top(top).child(h_flex().h(22).px(8).gap(5).rounded(6).items_center()
+        .bg(hexOf(g.color)).text_color(ON_COLOR).text_size(12).font_semibold().shadow_lg()
+        .child(div().max_w(140).truncate().child(g.name || "Group"))
+        .child(div().text_size(11).opacity(0.75).child(`${n} ${n === 1 ? "tab" : "tabs"}`)));
+    };
     // pos: place among the bar's items (for scrolling and drop lines).
     const item = (c, pos, group) => {
       const x = { kind: "tab", tab: c, group };
@@ -300,9 +336,8 @@ export default class Tabs extends View {
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); press("tab", c.id, e); if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_move(hover(`t:${c.id}`))
         .on_mouse_up("left", (_e, cx) => {
-          const moved = this.drag?.moved;
-          if (!drop(c.id) && !moved) run("tab.select", { id: c.id });
-          this.drag = null; this.over = null; cx.notify();
+          if (!this.drag?.moved) run("tab.select", { id: c.id });
+          end(cx);
         })
         // Middle click closes the tab, like in a browser.
         .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
@@ -313,7 +348,7 @@ export default class Tabs extends View {
         })
         // A tab in a group carries the group's color underneath, like Chrome.
         .when(Boolean(group), el => el.child(div().absolute().left(6).right(6).bottom(-1).h(2).rounded(1).bg(hexOf(group.color))))
-        .map((el) => marker(lift(el, x), x, pos))
+        .map((el) => slot(el, x))
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
@@ -330,10 +365,9 @@ export default class Tabs extends View {
         .on_mouse_move(hover(`g:${g.id}`))
         // A click folds or unfolds; dragging moves the whole group.
         .on_mouse_up("left", (_e, cx) => {
-          const d = this.drag;
-          if (d?.kind === "group" && d.id === g.id && !d.moved) setShared(GROUPS, toggleCollapsed(groupsState(), space.id, g.id));
-          else drop(firstOf(g.id));
-          this.drag = null; this.over = null; cx.notify();
+          const dd = this.drag;
+          if (dd?.kind === "group" && dd.id === g.id && !dd.moved) setShared(GROUPS, toggleCollapsed(groupsState(), space.id, g.id));
+          end(cx);
         })
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
@@ -343,7 +377,7 @@ export default class Tabs extends View {
         .when(g.collapsed || !g.name, el => el.child(div().text_size(11).opacity(0.75).child(String(count))))
         .when(g.collapsed && status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(ON_COLOR).spin(900)))
         .when(g.collapsed && (status === "blocked" || status === "done"), el => el.child(div().size(7).rounded(4).bg(t[status]).border_1().border_color(ON_COLOR)))
-        .map((el) => marker(lift(el, x), x, pos));
+        .map((el) => slot(el, x));
     };
     const root = layout(), sidebar = find(root, "sidebar"), w = window();
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
@@ -365,9 +399,16 @@ export default class Tabs extends View {
         }).child(svg(icon).size(14)).child(label);
     };
     return h_flex().id("tab-bar").size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
-      .on_mouse_up("left", (_e, cx) => { if (this.drag) { this.drag = null; this.over = null; cx.notify(); } })
+      .relative()
+      .on_mouse_up("left", (_e, cx) => { if (this.drag) end(cx); })
       // Released outside the bar can't be seen from here: leaving the bar drops the drag.
-      .on_hover((hovered, cx) => { if (!hovered && this.drag) { this.drag = null; this.over = null; cx.notify(); } })
+      .on_hover((hovered, cx) => { if (!hovered && this.drag) end(cx); })
+      // The pointer, for the copy that follows it.
+      .on_mouse_move((e, cx) => {
+        if (!this.drag) return;
+        this.rootB = e.bounds;
+        if (this.drag.moved) { this.pointer = { x: e.position.x }; cx.notify(); }
+      })
       .on_scroll_wheel(e => this.wheel(e))
       .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().track_scroll(this.scroll)
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
@@ -378,6 +419,8 @@ export default class Tabs extends View {
       .child(panelButton("session", "Session", "mods/kitty-tabs/session.svg"))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/kitty-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/kitty-tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
-        .child(button("close-window", w.platform === "windows" ? svg("mods/kitty-tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));
+        .child(button("close-window", w.platform === "windows" ? svg("mods/kitty-tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))))
+      // Last child, so the dragged copy is drawn over the tabs.
+      .map((el) => { const gh = ghost(); return gh ? el.child(gh) : el; });
   }
 }
