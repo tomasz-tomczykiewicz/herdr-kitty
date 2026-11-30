@@ -93,3 +93,30 @@ test("buffer: identical lines in the same millisecond are all kept, and not repe
   b.append(parseLog([...burst, L("10:00:01.200", "A", "└──"), L("10:00:02.000", "A", "next")].join("\n")));
   assert.deepEqual(b.entries().map((e) => e.text), ["└──", "┌──", "└──", "└──", "next"]);
 });
+
+test("parseLog: octal escapes from `log show` are decoded after the color strip", () => {
+  // `log show --style compact` prints some bytes as \NNN: a backslash arrives as \134.
+  const text = [
+    L("12:00:00.000", "A", "C:\\134path \\134^[[31mred\\134^[[0m"),
+    "  next\\134line",
+    L("12:00:01.000", "A", "\\134101 stays \\134101; \\342\\224\\200 is one char"),
+  ].join("\n");
+  assert.deepEqual(parseLog(text).map((e) => e.text), [
+    "C:\\path red\n  next\\line",
+    "\\101 stays \\101; ─ is one char",
+  ]);
+});
+
+test("rowLines / wrapLines: cols 0 means no wrapping, one row per text line", async () => {
+  const { wrapLines, rowLines } = await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/logs.js`);
+  const s = "─".repeat(300) + "\n\n  at frame (file.dart:1:2)";
+  assert.equal(rowLines(s, 0), 3);
+  assert.deepEqual(wrapLines(s, 0), ["─".repeat(300), "", "  at frame (file.dart:1:2)"]);
+});
+
+test("longestLine: the widest text line across entries", async () => {
+  const { longestLine } = await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/logs.js`);
+  assert.equal(longestLine([]), 0);
+  assert.equal(longestLine(["ab", "abcd\nx", "abc"]), 4);
+  assert.equal(longestLine(["x\n" + "y".repeat(12)]), 12);
+});

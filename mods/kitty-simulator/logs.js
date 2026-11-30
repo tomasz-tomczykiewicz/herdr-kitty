@@ -5,15 +5,29 @@ const LINE = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+\S+\s+(.*?)\[\d+:[0-9a-
 const PREFIX = /^(?:\([^)]*\)\s+)?flutter: ?/;
 // Color codes (logger packages): `log show` prints ESC as the text \134^[; a raw ESC too.
 const COLOR = /(?:\\134\^\[|\x1b)\[[0-9;]*[A-Za-z]/g;
+// Other bytes come as \NNN octal (a backslash is \134); a run of them may be one UTF-8 character.
+const OCTAL = /(?:\\[0-7]{3})+/g;
+
+function decodeOctal(s) {
+  return s.replace(OCTAL, (run) => {
+    const bytes = run.slice(1).split("\\").map((o) => parseInt(o, 8));
+    try {
+      return decodeURIComponent(bytes.map((b) => "%" + b.toString(16).padStart(2, "0")).join(""));
+    } catch {
+      return String.fromCharCode(...bytes); // not valid UTF-8: one character per byte
+    }
+  });
+}
+const clean = (s) => decodeOctal(s.replace(COLOR, ""));
 
 export function parseLog(text) {
   const out = [];
   for (const line of String(text).split(/\r?\n/)) {
     const m = LINE.exec(line);
     if (m) {
-      out.push({ ts: m[1], time: m[1].slice(11, 19), proc: m[2].trim(), text: m[3].replace(COLOR, "").replace(PREFIX, "") });
+      out.push({ ts: m[1], time: m[1].slice(11, 19), proc: m[2].trim(), text: clean(m[3]).replace(PREFIX, "") });
     } else if (out.length) {
-      out[out.length - 1].text += "\n" + line.replace(COLOR, "");
+      out[out.length - 1].text += "\n" + clean(line);
     } // else: header or noise before the first entry
   }
   // Blank lines between entries (and the final newline) are not part of a message.
@@ -75,7 +89,7 @@ export function startArg(lastTs, nowMs) {
 }
 
 // How many rows `text` takes when wrapped at `cols` characters (a list row's height).
-// cols <= 0 (width not known yet): one row per line.
+// cols <= 0 (Wrap off, or width not known yet): one row per line, never cut.
 export function rowLines(text, cols) {
   let n = 0;
   for (const line of String(text).split("\n")) n += cols > 0 ? Math.max(1, Math.ceil(line.length / cols)) : 1;
@@ -90,4 +104,11 @@ export function wrapLines(text, cols) {
     for (let i = 0; i < line.length; i += cols) out.push(line.slice(i, i + cols));
   }
   return out;
+}
+
+// Characters in the widest line of any of `texts` (how wide an unwrapped list must be).
+export function longestLine(texts) {
+  let n = 0;
+  for (const t of texts) for (const line of String(t).split("\n")) if (line.length > n) n = line.length;
+  return n;
 }

@@ -8,7 +8,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { exec, focused, layout, run, theme, home, checking, settings } from "herdr";
 import { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv } from "./sim.js";
-import { parseLog, createBuffer, startArg, rowLines, wrapLines } from "./logs.js";
+import { parseLog, createBuffer, startArg, rowLines, wrapLines, longestLine } from "./logs.js";
 
 const DEVICES_EVERY = 5000, LOGS_EVERY = 2000;
 const XCRUN = "Xcode command line tools not found (xcrun).";
@@ -73,6 +73,7 @@ export default class Simulator extends View {
     this.devicesAt = 0;
     this.logsAt = 0;
     this.cols = 0; // characters per log row, from the list's width
+    this.wrap = load("wrap") !== "0"; // long log lines wrap (default) or run on
     this.scroll = VirtualListScrollHandle.new();
     this.flavorInput = InputState.new({ placeholder: "flavor", value: this.flavor });
     this.flavorInput.on("change", (_e, cx) => { this.flavor = this.flavorInput.value(); save("flavor", this.flavor); cx.notify(); });
@@ -196,6 +197,14 @@ export default class Simulator extends View {
 
   // --- actions --------------------------------------------------------------
 
+  setWrap(on, cx) {
+    const follow = this.atEnd();
+    this.wrap = on;
+    save("wrap", on ? "1" : "0");
+    if (follow) this.scroll.scroll_to_bottom();
+    cx.notify();
+  }
+
   flash(cx, text, { pid = null, color = GREEN, ms = 2000 } = {}) {
     const note = { text, pid, color };
     this.note = note;
@@ -264,6 +273,17 @@ export default class Simulator extends View {
       .bg(primary && enabled ? t.solid : t.background).text_color(primary && enabled ? t.solid_foreground : enabled ? t.foreground : t.dim)
       .border_1().border_color(primary && enabled ? t.solid : t.border)
       .when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(primary ? t.solid : t.hover)).on_click((_e, cx) => onClick(cx)))
+      .child(label);
+  }
+
+  // A small checkbox-look toggle; on = filled with the accent.
+  toggle(t, id, label, on, onClick) {
+    return div().id(id).flex_none().h(24).px(8).gap(6).flex().items_center().rounded(6).text_size(11.5).font_medium()
+      .bg(t.background).text_color(on ? t.foreground : t.dim).border_1().border_color(t.border)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx))
+      .child(div().flex_none().size(12).rounded(3).flex().items_center().justify_center()
+        .when(on, (el) => el.bg(t.solid).text_color(t.solid_foreground).text_size(9).font_bold().child("✓"))
+        .when(!on, (el) => el.border_1().border_color(t.dim)))
       .child(label);
   }
 
@@ -354,7 +374,11 @@ export default class Simulator extends View {
     const size = Math.max(10, Number(settings().font_size ?? 12) - 1);
     const lh = Math.ceil(size * 1.5);
     const font = String(settings().font_family ?? "JetBrains Mono");
-    const heights = rows.map((e) => rowLines(e.text, this.cols) * lh + 4);
+    // Wrap off: no cuts (cols 0), and every row as wide as the widest line so the list scrolls sideways.
+    const cols = this.wrap ? this.cols : 0;
+    const heights = rows.map((e) => rowLines(e.text, cols) * lh + 4);
+    const cw = size * 0.62;
+    const rowWidth = this.wrap ? 0 : Math.ceil(16 + 8 + 8 * cw + longestLine(rows.map((e) => e.text)) * cw + 12);
     const status = !d ? null : !d.booted ? "Boot a simulator to see its logs." : this.logError;
     const chip = (label, value) => {
       const on = this.proc === value;
@@ -366,11 +390,12 @@ export default class Simulator extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().flex_none().child(this.heading(t, `Logs${rows.length ? ` · ${rows.length}` : ""}`)))
         .child(this.field(t, "sim-filter", this.filterInput).flex_1().min_w(0))
+        .child(this.toggle(t, "sim-wrap", "Wrap", this.wrap, (cx) => this.setWrap(!this.wrap, cx)))
         .child(this.button(t, "sim-clear", "Clear", (cx) => { this.buffer.clear(); cx.notify(); })))
       .when(procs.length > 1, (el) => el.child(h_flex().gap(4).flex_wrap()
         .child(chip("All", null)).children(procs.map((p) => chip(p, p)))))
       .when(Boolean(status), (el) => el.child(div().px(2).text_size(11).text_color(d?.booted ? RED : t.dim).truncate().child(status)))
-      .child(div().id("sim-logs-box").flex_1().min_h(0).relative().rounded(8).bg(t.background).border_1().border_color(t.border)
+      .child(div().id("sim-logs-box").flex_1().min_h(0).relative().overflow_hidden().rounded(8).bg(t.background).border_1().border_color(t.border)
         .font_family(font).text_size(size)
         .on_size_change((sz, cx) => {
           // Window px → script px; the time column, gaps and padding are not text.
@@ -383,11 +408,12 @@ export default class Simulator extends View {
         .when(rows.length > 0, (el) => el
           .child(v_virtual_list("sim-logs", rows.length, heights, (i) => `${rows[i].ts}-${i}`,
             (range) => rows.slice(range.start, range.end).map((e) => h_flex().items_start().gap(8).px(8).pt(2).overflow_hidden()
+              .when(!this.wrap, (el) => el.min_w(rowWidth))
               .child(div().flex_none().text_color(t.dim).line_height(`${lh}px`).child(e.time))
               .child(v_flex().flex_1().min_w(0)
-                .children(wrapLines(e.text, this.cols).map((line) => div().whitespace_nowrap().line_height(`${lh}px`).child(line || " "))))))
+                .children(wrapLines(e.text, cols).map((line) => div().whitespace_nowrap().line_height(`${lh}px`).child(line || " "))))))
             .track_scroll(this.scroll).size_full())
-          .child(Scrollbar.vertical("sim-logs").absolute().inset_0())));
+          .child((this.wrap ? Scrollbar.vertical("sim-logs") : Scrollbar.new("sim-logs")).absolute().inset_0())));
   }
 
   render(cx) {
