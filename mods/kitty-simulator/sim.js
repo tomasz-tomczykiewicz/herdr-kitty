@@ -70,7 +70,7 @@ export function runState({ device, sessions, devices, folder }) {
     show: !!device && !covered,
     enabled: !!folder,
     warn: unmatched ? "A flutter run with no matching simulator may already target this one." : null,
-    hint: folder ? null : "No pubspec.yaml at or above the focused folder.",
+    hint: folder ? null : "No Flutter project found: focus a terminal in one, or run it once.",
   };
 }
 
@@ -121,33 +121,37 @@ export function runArgv(config, udid, pidFile, folder) {
 
 // --- run configurations ---------------------------------------------------------
 
-// JSONC -> JSON: drops // and /* */ comments and trailing commas, leaving strings alone.
-function stripJsonc(text) {
-  const s = String(text);
+// Copies `s`, letting `step(s, i)` handle what lies outside strings: it returns [text to keep, next index].
+function outsideStrings(s, step) {
   let out = "", i = 0;
   while (i < s.length) {
-    const c = s[i];
-    if (c === '"') {
+    if (s[i] === '"') {
       let j = i + 1;
       while (j < s.length && s[j] !== '"') j += s[j] === "\\" ? 2 : 1;
       out += s.slice(i, j + 1);
       i = j + 1;
-    } else if (c === "/" && s[i + 1] === "/") {
-      while (i < s.length && s[i] !== "\n") i++;
-    } else if (c === "/" && s[i + 1] === "*") {
-      const end = s.indexOf("*/", i + 2);
-      i = end < 0 ? s.length : end + 2;
-    } else if (c === ",") {
-      let j = i + 1;
-      while (j < s.length && /\s/.test(s[j])) j++;
-      if (s[j] !== "}" && s[j] !== "]") out += c;
-      i++;
     } else {
-      out += c;
-      i++;
+      const [keep, next] = step(s, i);
+      out += keep;
+      i = next;
     }
   }
   return out;
+}
+
+// JSONC -> JSON: drops // and /* */ comments, then trailing commas, leaving strings alone.
+function stripJsonc(text) {
+  const bare = outsideStrings(String(text), (s, i) => {
+    if (s[i] === "/" && s[i + 1] === "/") { const end = s.indexOf("\n", i); return ["", end < 0 ? s.length : end]; }
+    if (s[i] === "/" && s[i + 1] === "*") { const end = s.indexOf("*/", i + 2); return [" ", end < 0 ? s.length : end + 2]; }
+    return [s[i], i + 1];
+  });
+  return outsideStrings(bare, (s, i) => {
+    if (s[i] !== ",") return [s[i], i + 1];
+    let j = i + 1;
+    while (j < s.length && /\s/.test(s[j])) j++;
+    return [s[j] === "}" || s[j] === "]" ? "" : ",", i + 1];
+  });
 }
 
 // A .vscode/launch.json -> its Dart launch configurations, `${workspaceFolder}` filled in.

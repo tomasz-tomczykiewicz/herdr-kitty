@@ -66,7 +66,7 @@ test("runState", () => {
   assert.equal(runState({ device: d, sessions: [s("A")], devices: [d], folder: "/r" }).show, false);
   assert.match(runState({ device: d, sessions: [s(null)], devices: [d], folder: "/r" }).warn, /may already/);
   const none = runState({ device: d, sessions: [], devices: [d], folder: null });
-  assert.equal(none.enabled, false); assert.match(none.hint, /pubspec\.yaml/);
+  assert.equal(none.enabled, false); assert.equal(none.hint, "No Flutter project found: focus a terminal in one, or run it once.");
   assert.equal(runState({ device: null, sessions: [], devices: [], folder: "/r" }).show, false);
 });
 
@@ -125,6 +125,10 @@ test("parseLaunch: Dart launch configs, ${workspaceFolder} substituted, JSONC to
     { name: "Flutter STG", args: ["--flavor", "stg", "--dart-define=URL=https://x.io//a"], program: "/w/app/lib/main.dart", cwd: "/w/app" },
     { name: "Plain", args: [], program: null, cwd: null },
   ]);
+  const commented = '{"configurations": [{"name": "S", "type": "dart", "request": "launch", "args": ["--flavor", "stg"]}, // {"name": "old"}\n]}';
+  assert.deepEqual(parseLaunch(commented, "/w"), [{ name: "S", args: ["--flavor", "stg"], program: null, cwd: null }]);
+  assert.deepEqual(parseLaunch('{"configurations": [{"name": "S", "type": "dart", "request": "launch"}, /* x */ ], }', "/w"),
+    [{ name: "S", args: [], program: null, cwd: null }]);
   assert.deepEqual(parseLaunch("{ nope", "/w"), []);
   assert.deepEqual(parseLaunch('{"version": "0.2.0"}', "/w"), []);
   assert.deepEqual(parseLaunch('{"configurations": [{"name": "s", "type": "dart", "request": "launch", "args": "x"}]}', "/w"),
