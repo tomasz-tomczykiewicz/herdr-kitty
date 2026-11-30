@@ -4,7 +4,8 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { assign, catPath, variantOf } from "./cats.js";
 import { LIST_SCRIPT, parseSubagents, lastText, treeRows } from "./subagents.js";
-import { markUnread, markRead, settle, isUnread } from "./unread.js";
+import { menuItems, runItem, menuHeight } from "./menu.js";
+import { settle, isUnread } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
 import { assignSlots, addressOf } from "./slots.js";
 import { badgeText } from "./badge.js";
@@ -321,19 +322,32 @@ export default class Agents extends View {
     return RANK[a.status] ?? 0;
   }
 
-  // Right-click menu on an agent row.
+  // What a right-click on an agent (or a sub-agent) acts on: it, and the tab it's in.
+  menuTarget(address) {
+    const a = agents().find((x) => x.address === address);
+    const k = a ? null : terminals().find((x) => x.address === address);
+    const pane = panes().find((p) => p.terminal === address);
+    const tab = a?.tab ?? pane?.tab ?? null;
+    const space = a?.space ?? (tab ? spaces().find((s) => s.tabs.some((x) => x.id === tab))?.id : null) ?? null;
+    return { agents: [{ address, pinned: a ? a.pinned : Boolean(k?.labels?.["herdr.pinned"]) }], tab, space };
+  }
+
+  openAgentMenu(address) {
+    const items = menuItems(this.menuTarget(address), shared("kitty.unread"));
+    openOverlay({ mod: "kitty-agents", kind: "popup", width: 220, height: menuHeight(items), props: { agentMenu: address } });
+  }
+
+  // Right-click menu on an agent row: the menu the tab bar shows too (menu.js).
   agentMenu(t, address) {
-    const un = isUnread(shared("kitty.unread"), address);
+    const target = this.menuTarget(address);
+    const api = { run, shared, setShared, focusedTerminal: () => focused()?.terminal ?? null, now: () => Date.now() };
     return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
-      .child(h_flex().id("am-unread").h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground)
-        .hover((el) => el.bg(t.hover))
-        .on_click(() => {
-          const state = shared("kitty.unread");
-          setShared("kitty.unread", un ? markRead(state, address) : markUnread(state, address, focused()?.terminal ?? null, Date.now()));
-          closeOverlay(props().overlay);
-        })
-        .child(div().size(8).rounded(4).flex_none().bg(un ? t.dim : UNREAD))
-        .child(div().child(un ? "Mark as read" : "Mark as unread")));
+      .children(menuItems(target, shared("kitty.unread")).map((item, i) => item.sep
+        ? div().h(1).my(4).mx(4).flex_none().bg(t.border)
+        : h_flex().id(`am-${item.id}`).h(30).px(8).flex_none().rounded(7).items_center().text_color(t.foreground)
+          .hover((el) => el.bg(t.hover)).cursor_pointer()
+          .on_click(() => { runItem(item.id, target, api); closeOverlay(props().overlay); })
+          .child(div().flex_1().min_w(0).truncate().child(item.label))));
   }
 
   sortMenu(t) {
@@ -396,6 +410,7 @@ export default class Agents extends View {
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
       .on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(k.address); })
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
@@ -581,7 +596,7 @@ export default class Agents extends View {
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
-          openOverlay({ mod: "kitty-agents", kind: "popup", width: 240, height: 42, props: { agentMenu: a.address } });
+          this.openAgentMenu(a.address);
         })
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${a.address}`)
           .when(subs.length > 0, el => el.on_click((_e, cx) => {
