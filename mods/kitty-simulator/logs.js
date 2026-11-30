@@ -1,0 +1,66 @@
+// Parsing and buffering of `simctl spawn <udid> log show --style compact` output.
+// Plain ES module: runs in QuickJS inside Herdr and in Node.
+
+const LINE = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+\S+\s+(.*?)\[\d+:[0-9a-fA-F]+\]\s?(.*)$/;
+const PREFIX = /^(?:\([^)]*\)\s+)?flutter: ?/;
+
+export function parseLog(text) {
+  const out = [];
+  for (const line of String(text).split("\n")) {
+    const m = LINE.exec(line);
+    if (m) {
+      out.push({ ts: m[1], time: m[1].slice(11, 19), proc: m[2].trim(), text: m[3].replace(PREFIX, "") });
+    } else if (out.length) {
+      out[out.length - 1].text += "\n" + line;
+    } // else: header or noise before the first entry
+  }
+  return out;
+}
+
+export function createBuffer(cap = 2000) {
+  let list = [];
+  let last = null; // survives clear() as a floor
+  let seen = new Set(); // proc+text keys at `last`, survives clear() too
+  const key = (e) => e.proc + "\u0000" + e.text;
+
+  return {
+    append(entries) {
+      for (const e of entries) {
+        if (last !== null && e.ts < last) continue;
+        if (e.ts === last) {
+          if (seen.has(key(e))) continue;
+        } else {
+          last = e.ts;
+          seen = new Set();
+        }
+        seen.add(key(e));
+        list.push(e);
+      }
+      if (list.length > cap) list = list.slice(list.length - cap);
+    },
+    clear() {
+      list = [];
+    },
+    entries: () => list,
+    lastTs: () => last,
+    processes: () => [...new Set(list.map((e) => e.proc))], // from current entries, first-seen order
+    view({ query, proc } = {}) {
+      const q = (query || "").toLowerCase();
+      return list.filter((e) => (!proc || e.proc === proc) && (!q || e.text.toLowerCase().includes(q)));
+    },
+  };
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+
+function fmt(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+// Local-time `--start` argument: the later of lastTs (whole seconds) and now - 2 min.
+export function startArg(lastTs, nowMs) {
+  const floor = fmt(nowMs - 120000);
+  const last = lastTs ? lastTs.slice(0, 19) : null;
+  return last && last > floor ? last : floor;
+}

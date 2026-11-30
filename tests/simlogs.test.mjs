@@ -1,0 +1,44 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { homedir } from "node:os";
+
+const { parseLog, createBuffer, startArg } =
+  await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/logs.js`);
+
+const L = (t, p, m) => `2026-11-30 ${t} Df ${p}[49994:b22fa] (Flutter) flutter: ${m}`;
+
+test("parseLog: entries, header dropped, continuation joined", () => {
+  const text = ["Timestamp               Ty Process[PID:TID]", L("10:08:27.553", "MyApp STG", "hello"), "  second line", L("10:08:28.001", "Other", "x")].join("\n");
+  assert.deepEqual(parseLog(text), [
+    { ts: "2026-11-30 10:08:27.553", time: "10:08:27", proc: "MyApp STG", text: "hello\n  second line" },
+    { ts: "2026-11-30 10:08:28.001", time: "10:08:28", proc: "Other", text: "x" },
+  ]);
+});
+
+test("buffer: overlap at --start second is not repeated", () => {
+  const b = createBuffer();
+  b.append(parseLog([L("10:00:00.100", "A", "one"), L("10:00:01.200", "A", "two")].join("\n")));
+  b.append(parseLog([L("10:00:01.200", "A", "two"), L("10:00:01.200", "A", "twin"), L("10:00:02.000", "A", "three")].join("\n")));
+  assert.deepEqual(b.entries().map((e) => e.text), ["one", "two", "twin", "three"]);
+  b.append(parseLog(L("09:59:59.000", "A", "old")));
+  assert.equal(b.entries().length, 4);
+});
+
+test("buffer: cap, view, processes, clear", () => {
+  const b = createBuffer(3);
+  b.append(parseLog(["01", "02", "03", "04"].map((s, i) => L(`10:00:${s}.000`, i % 2 ? "B" : "A", `Msg ${s}`)).join("\n")));
+  assert.deepEqual(b.entries().map((e) => e.text), ["Msg 02", "Msg 03", "Msg 04"]);
+  assert.deepEqual(b.processes(), ["B", "A"]);
+  assert.deepEqual(b.view({ query: "msg 03", proc: null }).map((e) => e.text), ["Msg 03"]);
+  assert.deepEqual(b.view({ query: "", proc: "B" }).map((e) => e.text), ["Msg 02", "Msg 04"]);
+  b.clear();
+  assert.equal(b.entries().length, 0);
+  assert.equal(b.lastTs(), "2026-11-30 10:00:04.000"); // floor kept: cleared lines don't come back
+});
+
+test("startArg: never more than 2 minutes back", () => {
+  const now = new Date(2026, 10, 30, 10, 10, 0).getTime();
+  assert.equal(startArg(null, now), "2026-11-30 10:08:00");
+  assert.equal(startArg("2026-11-30 10:09:30.250", now), "2026-11-30 10:09:30");
+  assert.equal(startArg("2026-11-30 09:00:00.000", now), "2026-11-30 10:08:00");
+});
