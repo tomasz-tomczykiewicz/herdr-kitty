@@ -42,3 +42,15 @@ test("startArg: never more than 2 minutes back", () => {
   assert.equal(startArg("2026-11-30 10:09:30.250", now), "2026-11-30 10:09:30");
   assert.equal(startArg("2026-11-30 09:00:00.000", now), "2026-11-30 10:08:00");
 });
+
+test("parseLog: trailing newlines and blank lines are not part of the text", () => {
+  const text = [L("10:00:01.200", "A", "two"), "", "", L("10:00:02.000", "A", "multi"), "  a", "", "  b", ""].join("\r\n") + "\r\n";
+  assert.deepEqual(parseLog(text).map((e) => e.text), ["two", "multi\n  a\n\n  b"]);
+});
+
+test("buffer: output with trailing newline does not repeat on overlapping polls", () => {
+  const b = createBuffer();
+  b.append(parseLog([L("10:00:00.100", "A", "one"), L("10:00:01.200", "A", "two")].join("\n") + "\n"));
+  b.append(parseLog([L("10:00:01.200", "A", "two"), L("10:00:02.000", "A", "three")].join("\n") + "\n"));
+  assert.deepEqual(b.entries().map((e) => e.text), ["one", "two", "three"]);
+});

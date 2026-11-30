@@ -6,7 +6,7 @@ const PREFIX = /^(?:\([^)]*\)\s+)?flutter: ?/;
 
 export function parseLog(text) {
   const out = [];
-  for (const line of String(text).split("\n")) {
+  for (const line of String(text).split(/\r?\n/)) {
     const m = LINE.exec(line);
     if (m) {
       out.push({ ts: m[1], time: m[1].slice(11, 19), proc: m[2].trim(), text: m[3].replace(PREFIX, "") });
@@ -14,6 +14,8 @@ export function parseLog(text) {
       out[out.length - 1].text += "\n" + line;
     } // else: header or noise before the first entry
   }
+  // Blank lines between entries (and the final newline) are not part of a message.
+  for (const e of out) e.text = e.text.replace(/\s+$/, "");
   return out;
 }
 
