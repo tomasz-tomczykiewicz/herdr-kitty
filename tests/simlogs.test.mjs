@@ -71,3 +71,25 @@ test("wrapLines: chunks match rowLines", async () => {
   assert.deepEqual(wrapLines("abc", 0), ["abc"]);
   for (const [s, c] of [["", 4], ["a".repeat(9), 4], ["ab\ncd\n" + "e".repeat(13), 5]]) assert.equal(wrapLines(s, c).length, rowLines(s, c));
 });
+
+test("parseLog: color codes from logger packages are dropped", () => {
+  // `log show` prints ESC as the text \134^[ (seen live from the `logger` package).
+  const text = [
+    L("11:53:45.412", "MyApp STG", "\\134^[[38;5;196m│ #1   _RootZone.runUnaryGuarded (dart:async/zone.dart:963:10)\\134^[[0m"),
+    L("11:53:45.413", "MyApp STG", "\x1b[1;31mraw escape\x1b[0m done"),
+  ].join("\n");
+  assert.deepEqual(parseLog(text).map((e) => e.text), [
+    "│ #1   _RootZone.runUnaryGuarded (dart:async/zone.dart:963:10)",
+    "raw escape done",
+  ]);
+});
+
+test("buffer: identical lines in the same millisecond are all kept, and not repeated by the next poll", () => {
+  // Seen live: a `logger` box prints its border lines many times within one millisecond.
+  const burst = [L("10:00:01.200", "A", "└──"), L("10:00:01.200", "A", "┌──"), L("10:00:01.200", "A", "└──")];
+  const b = createBuffer();
+  b.append(parseLog(burst.join("\n")));
+  assert.deepEqual(b.entries().map((e) => e.text), ["└──", "┌──", "└──"]);
+  b.append(parseLog([...burst, L("10:00:01.200", "A", "└──"), L("10:00:02.000", "A", "next")].join("\n")));
+  assert.deepEqual(b.entries().map((e) => e.text), ["└──", "┌──", "└──", "└──", "next"]);
+});

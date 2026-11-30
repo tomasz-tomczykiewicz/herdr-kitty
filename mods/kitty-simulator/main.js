@@ -47,6 +47,12 @@ async function attempt(cmd, args, timeout = 60000) {
   }
 }
 
+// Opens the simulator window: Simulator.app, or DeviceHub.app where Xcode 27+ replaced it.
+async function openSimulatorApp() {
+  const why = await attempt("open", ["-a", "Simulator"], 15000);
+  return why && !(await attempt("open", ["-a", "DeviceHub"], 15000)) ? null : why;
+}
+
 export default class Simulator extends View {
   init(_props, cx) {
     this.devices = [];
@@ -203,7 +209,7 @@ export default class Simulator extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       let why = await attempt("xcrun", ["simctl", on ? "boot" : "shutdown", d.udid]);
-      if (!why && on) why = await attempt("open", ["-a", "Simulator"], 15000);
+      if (!why && on) why = await openSimulatorApp();
       delete this.busy[d.udid];
       if (why) this.flash(cx, why, { color: RED, ms: 6000 });
       this.devicesAt = 0;
@@ -221,7 +227,7 @@ export default class Simulator extends View {
 
   openApp(cx) {
     cx.spawn(async (cx) => {
-      const why = await attempt("open", ["-a", "Simulator"], 15000);
+      const why = await openSimulatorApp();
       if (why) this.flash(cx, why, { color: RED, ms: 6000 });
     });
   }
