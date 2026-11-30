@@ -66,3 +66,21 @@ export function startArg(lastTs, nowMs) {
   const last = lastTs ? lastTs.slice(0, 19) : null;
   return last && last > floor ? last : floor;
 }
+
+// How many rows `text` takes when wrapped at `cols` characters (a list row's height).
+// cols <= 0 (width not known yet): one row per line.
+export function rowLines(text, cols) {
+  let n = 0;
+  for (const line of String(text).split("\n")) n += cols > 0 ? Math.max(1, Math.ceil(line.length / cols)) : 1;
+  return n;
+}
+
+// The rows themselves: each line cut every `cols` characters (same count as rowLines).
+export function wrapLines(text, cols) {
+  const out = [];
+  for (const line of String(text).split("\n")) {
+    if (!(cols > 0) || line.length <= cols) { out.push(line); continue; }
+    for (let i = 0; i < line.length; i += cols) out.push(line.slice(i, i + cols));
+  }
+  return out;
+}

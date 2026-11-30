@@ -54,3 +54,20 @@ test("buffer: output with trailing newline does not repeat on overlapping polls"
   b.append(parseLog([L("10:00:01.200", "A", "two"), L("10:00:02.000", "A", "three")].join("\n") + "\n"));
   assert.deepEqual(b.entries().map((e) => e.text), ["one", "two", "three"]);
 });
+
+test("rowLines: wrapped line count for a fixed column width", async () => {
+  const { rowLines } = await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/logs.js`);
+  assert.equal(rowLines("", 10), 1);
+  assert.equal(rowLines("abc", 10), 1);
+  assert.equal(rowLines("a".repeat(10), 10), 1);
+  assert.equal(rowLines("a".repeat(11), 10), 2);
+  assert.equal(rowLines("ab\n\n" + "c".repeat(25), 10), 5);
+  assert.equal(rowLines("abc", 0), 1); // no width known yet: one row per line
+});
+
+test("wrapLines: chunks match rowLines", async () => {
+  const { wrapLines, rowLines } = await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/logs.js`);
+  assert.deepEqual(wrapLines("abcdefg\n\nxy", 3), ["abc", "def", "g", "", "xy"]);
+  assert.deepEqual(wrapLines("abc", 0), ["abc"]);
+  for (const [s, c] of [["", 4], ["a".repeat(9), 4], ["ab\ncd\n" + "e".repeat(13), 5]]) assert.equal(wrapLines(s, c).length, rowLines(s, c));
+});

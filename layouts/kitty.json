@@ -147,6 +147,13 @@
                       "content": {
                         "mod": "kitty-session"
                       }
+                    },
+                    {
+                      "id": "simulator",
+                      "type": "block",
+                      "content": {
+                        "mod": "kitty-simulator"
+                      }
                     }
                   ],
                   "active": "files"

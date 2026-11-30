@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 
 const { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv } =
   await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/sim.js`);
@@ -77,4 +78,18 @@ test("runArgv: login shell, quoted, tab stays open", () => {
   assert.deepEqual(runArgv("stg", "A-1", "/h/.cache/x.pid"), ["/bin/zsh", "-lic",
     "fvm flutter run --flavor 'stg' -d 'A-1' --pid-file '/h/.cache/x.pid'; exec /bin/zsh -il"]);
   assert.match(runArgv("it's", "A", "/p")[2], /'it'\\''s'/);
+});
+
+test("wiring: top-bar button and layout entry for the Simulator panel", () => {
+  const app = `${homedir()}/.config/herdr-app`;
+  const tabs = readFileSync(`${app}/mods/kitty-tabs/main.js`, "utf8");
+  assert.ok(tabs.includes('panelButton("simulator", "Simulator"'), "kitty-tabs has no Simulator button");
+  const enabled = /const enabled = \[([^\n]*)\];/.exec(tabs);
+  assert.ok(enabled && enabled[1].includes('"simulator"'), "kitty-tabs `enabled` lacks \"simulator\"");
+  const find = (n, id) => n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean) ?? null;
+  const layout = JSON.parse(readFileSync(`${app}/layouts/kitty.json`, "utf8"));
+  const body = find(layout, "panel-body");
+  assert.ok(body, "layout has no panel-body");
+  const child = body.children.find((c) => c.id === "simulator");
+  assert.equal(child?.content?.mod, "kitty-simulator");
 });
