@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 
 const { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv,
-  parseLaunch, schemeConfigs, pickConfig, fallbackFolders } =
+  parseLaunch, schemeConfigs, pickConfig, fallbackFolders, reloadBlock, pidFilePath, execError } =
   await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/sim.js`);
 
 test("parseDevices: iOS only, booted first, runtime label", () => {
@@ -30,18 +30,79 @@ test("parseSessions: only `run`, reads device and flavor", () => {
     `  105 ${snap} run`,
   ].join("\n");
   assert.deepEqual(parseSessions(ps), [
-    { pid: 101, device: "7A18-UDID", flavor: "stg" },
-    { pid: 104, device: "iPhone", flavor: "prod" },
-    { pid: 105, device: null, flavor: null },
+    { pid: 101, device: "7A18-UDID", flavor: "stg", pidFile: "/p", reloadable: true },
+    { pid: 104, device: "iPhone", flavor: "prod", pidFile: null, reloadable: true },
+    { pid: 105, device: null, flavor: null, pidFile: null, reloadable: true },
   ]);
+});
+
+test("parseSessions: --pid-file=X form; profile, release, machine and no-hot runs are not reloadable", () => {
+  const snap = "/x/bin/cache/flutter_tools.snapshot";
+  const ps = [
+    `  1 ${snap} run --pid-file=/tmp/a.pid -d A`,
+    `  2 ${snap} run --machine -d A --pid-file /tmp/b.pid`,
+    `  3 ${snap} run --profile -d A`,
+    `  4 ${snap} run --release`,
+    `  5 ${snap} run --no-hot --pid-file x.pid`,
+    `  6 ${snap} run --debug --hot`,
+  ].join("\n");
+  assert.deepEqual(parseSessions(ps).map(({ pid, pidFile, reloadable }) => ({ pid, pidFile, reloadable })), [
+    { pid: 1, pidFile: "/tmp/a.pid", reloadable: true },
+    { pid: 2, pidFile: "/tmp/b.pid", reloadable: false },
+    { pid: 3, pidFile: null, reloadable: false },
+    { pid: 4, pidFile: null, reloadable: false },
+    { pid: 5, pidFile: "x.pid", reloadable: false },
+    { pid: 6, pidFile: null, reloadable: true },
+  ]);
+});
+
+test("pidFilePath: absolute as is, relative to the run's folder, else unknown", () => {
+  assert.equal(pidFilePath({ pidFile: "/c/f.pid" }, "/r"), "/c/f.pid");
+  assert.equal(pidFilePath({ pidFile: "f.pid" }, "/r/"), "/r/f.pid");
+  assert.equal(pidFilePath({ pidFile: "./f.pid" }, "/r"), "/r/./f.pid");
+  assert.equal(pidFilePath({ pidFile: "f.pid" }, null), null);
+  assert.equal(pidFilePath({ pidFile: null }, "/r"), null);
+});
+
+test("reloadBlock: ready only when the pid file holds the session's pid", () => {
+  const s = { pid: 42, device: "A", flavor: null, pidFile: "/p", reloadable: true };
+  assert.equal(reloadBlock(s, "42"), null);
+  assert.equal(reloadBlock(s, "42\n"), null);
+  assert.equal(reloadBlock(s, null), "Starting…");
+  assert.equal(reloadBlock(s, ""), "Starting…");
+  assert.equal(reloadBlock(s, "41"), "Starting…"); // a stale file from an earlier run
+  assert.equal(reloadBlock(s, "421"), "Starting…");
+  assert.equal(reloadBlock({ ...s, pidFile: null }, null), "Started without --pid-file");
+  assert.equal(reloadBlock({ ...s, reloadable: false }, "42"), "No hot reload (profile/release/machine)");
+  assert.equal(reloadBlock({ ...s, reloadable: false, pidFile: null }, null), "No hot reload (profile/release/machine)");
+});
+
+test("runState: only sessions that may target an iOS simulator warn", () => {
+  const d = { udid: "A", name: "iPhone 17", booted: true };
+  const warn = (device) => runState({ device: d, sessions: [{ pid: 1, device, flavor: null }], devices: [d], folder: "/r" }).warn;
+  assert.equal(warn("emulator-5554"), null);
+  assert.equal(warn("macos"), null);
+  assert.equal(warn("chrome"), null);
+  assert.match(warn(null), /may already/);
+  assert.match(warn("all"), /may already/);
+  assert.match(warn("00008110-UNKNOWN"), /may already/);
+});
+
+test("execError: a missing program, else the error's first line", () => {
+  assert.equal(execError("xcrun", "spawn xcrun ENOENT"), "Xcode command line tools not found (xcrun).");
+  assert.equal(execError("xcrun", "xcrun: command not found"), "Xcode command line tools not found (xcrun).");
+  assert.equal(execError("kill", "kill: not found"), "kill not found.");
+  assert.equal(execError("xcrun", "simctl timed out\nafter 15 s"), "simctl timed out");
+  assert.equal(execError("xcrun", ""), "xcrun failed.");
+  assert.equal(execError("xcrun", undefined), "xcrun failed.");
 });
 
 test("parseSessions: -dX and --device-id X forms", () => {
   const snap = "/x/bin/cache/flutter_tools.snapshot";
   const ps = [`  1 ${snap} run -dABC`, `  2 ${snap} run --device-id XYZ --flavor dev`].join("\n");
   assert.deepEqual(parseSessions(ps), [
-    { pid: 1, device: "ABC", flavor: null },
-    { pid: 2, device: "XYZ", flavor: "dev" },
+    { pid: 1, device: "ABC", flavor: null, pidFile: null, reloadable: true },
+    { pid: 2, device: "XYZ", flavor: "dev", pidFile: null, reloadable: true },
   ]);
 });
 

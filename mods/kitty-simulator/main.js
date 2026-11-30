@@ -1,7 +1,7 @@
 // "Apple Simulator" panel: the iOS Simulators (boot, shut down), every running `flutter run` on this
-// Mac with Hot reload / Hot restart (SIGUSR1 / SIGUSR2, which flutter_tools listens for), Run for
-// the selected simulator with a run configuration (VS Code's launch.json, else the Xcode schemes),
-// and the app's `flutter:` lines from that simulator's unified log.
+// Mac with Hot reload / Hot restart (SIGUSR1 / SIGUSR2, once flutter_tools listens: its --pid-file
+// holds the run's pid), Run for the selected simulator with a run configuration (VS Code's
+// launch.json, else the Xcode schemes), and the app's `flutter:` lines from that simulator's log.
 //
 // Works only while the screen is shown: hidden copies keep their timer but do nothing.
 
@@ -10,10 +10,10 @@ import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualLi
 import { exec, focused, layout, run, theme, home, checking, settings, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
 import * as fs from "fs/promises";
 import { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv,
-  parseLaunch, schemeConfigs, pickConfig, fallbackFolders } from "./sim.js";
+  parseLaunch, schemeConfigs, pickConfig, fallbackFolders, reloadBlock, pidFilePath, execError } from "./sim.js";
 import { parseLog, createBuffer, startArg, rowLines, wrapLines, longestLine } from "./logs.js";
 
-const DEVICES_EVERY = 5000, LOGS_EVERY = 2000;
+const DEVICES_EVERY = 5000, LOGS_EVERY = 2000, START_GUARD = 15000;
 const XCRUN = "Xcode command line tools not found (xcrun).";
 const GREEN = "#3fb950", AMBER = "#d29922", RED = "#f85149", GREY = "#8b949e";
 const PREDICATE = 'eventMessage BEGINSWITH "flutter:"';
@@ -55,6 +55,17 @@ async function launchConfigs(dir) {
   try { return parseLaunch(await fs.readFile(`${ws}/.vscode/launch.json`, "utf8"), ws); } catch { return []; }
 }
 
+// The session's --pid-file content; null when it names none or the file is not there.
+// `cat`, not fs: fs reads only in home, and a run may keep its pid file elsewhere (/tmp).
+async function readPid(session, cwd) {
+  const path = pidFilePath(session, cwd);
+  if (!path) return null;
+  try {
+    const r = await exec("cat", [path], { timeout: 3000 });
+    return r.code === 0 ? r.stdout : null;
+  } catch { return null; }
+}
+
 async function schemes(project) {
   try { return await fs.readdir(`${project}/ios/Runner.xcodeproj/xcshareddata/xcschemes`); } catch { return []; }
 }
@@ -66,8 +77,8 @@ async function attempt(cmd, args, timeout = 60000) {
     if (r.code === 0) return null;
     const why = firstLine(r.stderr);
     return cmd === "xcrun" && /xcrun: error/.test(why) ? XCRUN : why || `${cmd} failed.`;
-  } catch {
-    return cmd === "xcrun" ? XCRUN : `${cmd} not found.`;
+  } catch (e) {
+    return execError(cmd, e?.message);
   }
 }
 
@@ -83,6 +94,8 @@ export default class Simulator extends View {
     this.devices = [];
     this.sessions = [];
     this.folders = {}; // pid → working folder of that flutter run
+    this.blocks = {}; // pid → why Hot reload / Hot restart may not signal it yet (reloadBlock), null when they may
+    this.starting = null; // { udid, until }: Run was pressed for that simulator; no second Run until its session shows
     this.folder = null; // where Run starts: nearest pubspec.yaml at or above the focused folder, else a fallback
     this.configs = []; // run configurations: launch.json's Dart ones, else one per Xcode scheme
     this.selected = null;
@@ -125,6 +138,8 @@ export default class Simulator extends View {
     this.devicesAt = Date.now();
     try {
       await Promise.all([this.readDevices(), this.readSessions(), this.readFolder()]);
+      const st = this.starting, d = st && this.devices.find((x) => x.udid === st.udid);
+      if (d && this.sessions.some((s) => matchSession(s, d))) this.starting = null;
     } finally {
       this.refreshing = false;
       this.loaded = true;
@@ -159,6 +174,11 @@ export default class Simulator extends View {
           this.folders[s.pid] = n ? n.slice(1) : null;
         } catch { this.folders[s.pid] = null; }
       }));
+      const blocks = {};
+      await Promise.all(list.map(async (s) => {
+        blocks[s.pid] = reloadBlock(s, s.reloadable && s.pidFile ? await readPid(s, this.folders[s.pid]) : null);
+      }));
+      this.blocks = blocks;
       this.sessions = list;
     } catch { /* ps is always there; keep the last list */ }
   }
@@ -213,8 +233,8 @@ export default class Simulator extends View {
       const follow = this.atEnd();
       buf.append(parseLog(r.stdout));
       if (follow && buf.entries()[buf.entries().length - 1] !== lastBefore) this.scroll.scroll_to_bottom();
-    } catch {
-      if (buf === this.buffer) this.logError = XCRUN;
+    } catch (e) {
+      if (buf === this.buffer) this.logError = execError("xcrun", e?.message);
     } finally {
       this.polling = false;
       if (buf === this.buffer && (buf.entries()[buf.entries().length - 1] !== lastBefore || this.logError !== errBefore)) cx.notify();
@@ -260,8 +280,12 @@ export default class Simulator extends View {
     });
   }
 
+  // Never signals a run that is not ready: until flutter_tools hooks SIGUSR1/2 (and writes the pid
+  // file), those signals end it. So the pid file is read again right before `kill`.
   signal(s, sig, text, cx) {
     cx.spawn(async (cx) => {
+      const block = reloadBlock(s, await readPid(s, this.folders[s.pid]));
+      if (block) { this.blocks[s.pid] = block; return this.flash(cx, block, { pid: s.pid, color: AMBER }); }
       const why = await attempt("kill", [`-${sig}`, String(s.pid)], 5000);
       this.flash(cx, why ? "That flutter run has ended." : text, { pid: s.pid, color: why ? RED : GREEN });
       if (why) this.devicesAt = 0;
@@ -275,9 +299,17 @@ export default class Simulator extends View {
     });
   }
 
+  // Run was pressed for this simulator and its session has not shown yet.
+  isStarting(udid) {
+    return this.starting?.udid === udid && Date.now() < this.starting.until;
+  }
+
   start(d, cx) {
     const config = this.config(), folder = this.folder;
-    if (!config || !folder || !d?.booted) return;
+    if (!config || !folder || !d?.booted || this.isStarting(d.udid)) return;
+    const st = { udid: d.udid, until: Date.now() + START_GUARD };
+    this.starting = st;
+    cx.notify();
     const dir = `${home()}/.cache/kitty-herdr`;
     save("lastFolder", folder);
     cx.spawn(async (cx) => {
@@ -285,6 +317,7 @@ export default class Simulator extends View {
       run("tab.new", { name: "flutter run", folder, argv: runArgv(config, d.udid, `${dir}/flutter-${d.udid}.pid`, folder) });
       this.flash(cx, "Started flutter run in a new tab.");
       this.devicesAt = 0;
+      cx.timer.after(Math.max(0, st.until - Date.now()), (cx) => { if (this.starting === st) { this.starting = null; cx.notify(); } });
     });
   }
 
@@ -386,17 +419,19 @@ export default class Simulator extends View {
   sessionRow(t, s, deviceLabel) {
     const folder = this.folders[s.pid];
     const note = this.note?.pid === s.pid ? this.note : null;
+    const block = this.blocks[s.pid] ?? null;
     return h_flex().id(`run-${s.pid}`).gap(8).px(8).py(6).items_center().rounded(8).bg(t.background).border_1().border_color(t.border)
       .tooltip(`pid ${s.pid}${folder ? ` · ${folder}` : ""}`)
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(h_flex().gap(6).items_center().min_w(0)
           .child(div().flex_shrink(1).min_w(0).truncate().text_size(12.5).font_medium().child(base(folder) || `pid ${s.pid}`))
           .when(Boolean(s.flavor), (el) => el.child(this.pill(s.flavor, GREY))))
-        .when(Boolean(deviceLabel), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(deviceLabel))))
+        .when(Boolean(deviceLabel), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(deviceLabel)))
+        .when(Boolean(block), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(block))))
       .when(Boolean(note), (el) => el.child(div().flex_none().text_size(11).font_medium().text_color(note.color).child(note.text)))
       .when(!note, (el) => el
-        .child(this.button(t, `reload-${s.pid}`, "Hot reload", (cx) => this.signal(s, "USR1", "Reloaded", cx)))
-        .child(this.button(t, `restart-${s.pid}`, "Hot restart", (cx) => this.signal(s, "USR2", "Restarting…", cx))));
+        .child(this.button(t, `reload-${s.pid}`, "Hot reload", (cx) => this.signal(s, "USR1", "Reloaded", cx), { enabled: !block }))
+        .child(this.button(t, `restart-${s.pid}`, "Hot restart", (cx) => this.signal(s, "USR2", "Restarting…", cx), { enabled: !block })));
   }
 
   sessionsCard(t, d) {
@@ -419,7 +454,8 @@ export default class Simulator extends View {
     const rs = runState({ device: d, sessions: this.sessions, devices: this.devices, folder: this.folder });
     if (!rs.show) return null;
     const config = this.config();
-    const enabled = rs.enabled && Boolean(config) && d.booted;
+    const starting = this.isStarting(d.udid);
+    const enabled = rs.enabled && Boolean(config) && d.booted && !starting;
     const hint = !d.booted ? "Boot this simulator to run the app." : rs.hint;
     return this.card(t)
       .child(this.heading(t, `Run on ${d.name}`))
@@ -427,7 +463,7 @@ export default class Simulator extends View {
         .when(Boolean(config), (el) => el.child(this.dropdown(t, config)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).when(Boolean(this.folder), (el) => el.tooltip(this.folder))
           .child(this.folder ? base(this.folder) : ""))
-        .child(this.button(t, "sim-run", "Run", (cx) => this.start(d, cx), { primary: true, enabled })))
+        .child(this.button(t, "sim-run", starting ? "Starting…" : "Run", (cx) => this.start(d, cx), { primary: true, enabled })))
       .when(Boolean(rs.warn), (el) => el.child(div().px(2).text_size(11).text_color(AMBER).child(rs.warn)))
       .when(Boolean(hint), (el) => el.child(div().px(2).text_size(11).text_color(t.dim).child(hint)));
   }

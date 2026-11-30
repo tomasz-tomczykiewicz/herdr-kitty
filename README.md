@@ -6,7 +6,7 @@ A personal customization of [Herdr.app](https://herdr.dev) (the desktop app) for
 - **Agents list**: two-line rows (task, then space · ⌘slot · time), Claude Code subagents nested under their agent, right click → *Mark as unread*, a Dock badge with how many agents want you.
 - **Shortcuts**: `Cmd+1…9` jumps to an agent, `Cmd+Shift+T` reopens a closed Claude Code session, and a middle click closes a tab.
 - **Session panel** (next to Files / Changes): context, 5h and weekly usage rings colored by pace, cost, lines changed, "where we left off", artifacts, and PRs the session created or mentioned, with state, CI progress and unresolved review comments.
-- **Apple Simulator panel** (next to Session): iOS Simulators with Boot / Shutdown, Hot reload and Hot restart for every running `flutter run` on the Mac, Run on the selected simulator in a new tab with a run configuration picked from a dropdown (the Dart configs in the nearest `.vscode/launch.json`, else one per Xcode scheme), and the app's `flutter:` log lines with a filter.
+- **Apple Simulator panel** (next to Session): iOS Simulators with Boot / Shutdown, Hot reload and Hot restart for every running `flutter run` on the Mac (once it is ready: debug runs started with `--pid-file`, as Run does), Run on the selected simulator in a new tab with a run configuration picked from a dropdown (the Dart configs in the nearest `.vscode/launch.json`, else one per Xcode scheme), and the app's `flutter:` log lines with a filter.
 - **Notifications**: toasts with the task name and the agent's cat; macOS notifications with the Herdr icon when Herdr is in the background.
 
 ## Install

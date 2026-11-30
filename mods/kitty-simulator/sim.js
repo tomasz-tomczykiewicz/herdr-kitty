@@ -29,6 +29,9 @@ export function parseDevices(json) {
     (b.booted - a.booted) || cmpVersionDesc(a.runtime, b.runtime) || a.name.localeCompare(b.name));
 }
 
+// Runs flutter_tools never hooks SIGUSR1/2 for (no hot reload; VS Code's debug adapter uses --machine).
+const NOT_RELOADABLE = new Set(["--machine", "--profile", "--release", "--no-hot"]);
+
 // `ps -axo pid=,command=` text -> running `flutter run` sessions.
 export function parseSessions(psText) {
   const out = [];
@@ -37,7 +40,7 @@ export function parseSessions(psText) {
     const pid = Number(t[0]);
     const i = t.findIndex((x) => x.endsWith("flutter_tools.snapshot"));
     if (!pid || i < 0 || t[i + 1] !== "run") continue;
-    let device = null, flavor = null;
+    let device = null, flavor = null, pidFile = null, reloadable = true;
     for (let j = i + 2; j < t.length; j++) {
       const a = t[j];
       if (a === "-d" || a === "--device-id") device = t[++j] ?? null;
@@ -45,10 +48,38 @@ export function parseSessions(psText) {
       else if (a.startsWith("-d") && !a.startsWith("--")) device = a.slice(2);
       else if (a === "--flavor") flavor = t[++j] ?? null;
       else if (a.startsWith("--flavor=")) flavor = a.slice(9);
+      else if (a === "--pid-file") pidFile = t[++j] ?? null;
+      else if (a.startsWith("--pid-file=")) pidFile = a.slice(11) || null;
+      else if (NOT_RELOADABLE.has(a)) reloadable = false;
     }
-    out.push({ pid, device, flavor });
+    out.push({ pid, device, flavor, pidFile, reloadable });
   }
   return out;
+}
+
+// The session's --pid-file as an absolute path (a relative one is under the run's folder); null if unknown.
+export function pidFilePath(session, cwd) {
+  const p = session?.pidFile;
+  if (!p) return null;
+  if (p.startsWith("/")) return p;
+  return cwd ? `${String(cwd).replace(/\/+$/, "")}/${p}` : null;
+}
+
+// Why Hot reload / Hot restart may not signal this session yet; null when they may.
+// flutter_tools writes --pid-file only once its SIGUSR1/2 handlers are hooked, and until then
+// those signals end the process. `pidText`: the file's content, null when it is not there.
+export function reloadBlock(session, pidText) {
+  if (!session.reloadable) return "No hot reload (profile/release/machine)";
+  if (!session.pidFile) return "Started without --pid-file";
+  if (pidText == null || String(pidText).trim() !== String(session.pid)) return "Starting…";
+  return null;
+}
+
+// Why a command could not run, in one line: a missing program, else the error's own first line.
+export function execError(cmd, message) {
+  const line = String(message ?? "").trim().split("\n")[0].trim();
+  if (/ENOENT|not found/i.test(line)) return cmd === "xcrun" ? "Xcode command line tools not found (xcrun)." : `${cmd} not found.`;
+  return line || `${cmd} failed.`;
 }
 
 export function matchSession(session, device) {
@@ -63,9 +94,12 @@ export function pickSelected(devices, remembered) {
   return b ? b.udid : null;
 }
 
+// Device ids that are clearly not an iOS simulator: Android emulators, desktop and web.
+const NOT_IOS = /^(emulator-\d+|macos|linux|windows|chrome|edge|web-server)$/i;
+
 export function runState({ device, sessions, devices, folder }) {
   const covered = device ? sessions.some((s) => matchSession(s, device)) : false;
-  const unmatched = sessions.some((s) => !devices.some((d) => matchSession(s, d)));
+  const unmatched = sessions.some((s) => !devices.some((d) => matchSession(s, d)) && !NOT_IOS.test(s.device ?? ""));
   return {
     show: !!device && !covered,
     enabled: !!folder,
