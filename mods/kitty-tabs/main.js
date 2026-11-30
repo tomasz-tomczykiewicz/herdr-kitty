@@ -3,7 +3,7 @@ import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, agents, focused, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, props } from "herdr";
 // The menu the agents sidebar shows too: edit kitty-agents/menu.js and copy it here.
 import { menuItems, runItem, menuHeight } from "./menu.js";
-import { seenStatus } from "./unread.js";
+import { seenStatus, isUnread } from "./unread.js";
 import { COLORS, hexOf, addToNewGroup, addToGroup, removeFromGroup, renameGroup, recolorGroup, toggleCollapsed, ungroup, prune, layoutBar, moveIndex, normalizeMove, groupMoves, tabMove, liveTarget } from "./groups.js";
 
 // kitty: Chrome-style tab groups (see groups.js), kept per space in shared state.
@@ -12,11 +12,18 @@ const groupsState = () => shared(GROUPS) ?? {};
 const tabsOf = (spaceId) => spaces().find((s) => s.id === spaceId)?.tabs ?? [];
 // What the shared right-click menu acts on: the tab and the agents in it.
 const menuTarget = (tab, space) => ({ agents: agents().filter((a) => a.tab === tab).map((a) => ({ address: a.address, pinned: a.pinned, status: a.status, seq: a.seq })), tab, space });
-// A tab's done dot goes once every finished agent in it was marked read (menu.js).
+// A tab's dot: blocked, or done until every finished agent in it was marked read (menu.js);
+// otherwise "unread" when a terminal in it is marked unread (the agents sidebar's blue dot).
+const UNREAD_DOT = "#3b82f6";
 const tabStatus = (tab) => {
-  if (tab.status !== "done") return tab.status;
-  const seen = shared("kitty.readDone") ?? {};
-  return agents().some((a) => a.tab === tab.id && seenStatus(a, seen) === "done") ? "done" : null;
+  let st = tab.status;
+  if (st === "done") {
+    const seen = shared("kitty.readDone") ?? {};
+    st = agents().some((a) => a.tab === tab.id && seenStatus(a, seen) === "done") ? "done" : null;
+  }
+  if (st === "blocked" || st === "done") return st;
+  const unread = shared("kitty.unread") ?? {};
+  return panes().some((p) => p.tab === tab.id && isUnread(unread, p.terminal)) ? "unread" : st;
 };
 const groupName = (g) => g?.name || "Group";
 // Dark text reads on all of Chrome's light group colors.
@@ -366,7 +373,7 @@ export default class Tabs extends View {
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(tabStatus(c) === "blocked" || tabStatus(c) === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
+        .when(["blocked", "done", "unread"].includes(tabStatus(c)), el => el.child(div().size(6).rounded(3).bg(tabStatus(c) === "unread" ? UNREAD_DOT : t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     // A group's label: click folds or unfolds it, right click edits it.
