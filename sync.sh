@@ -4,7 +4,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")" && pwd)"
 APP="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 
-for m in kitty-agents kitty-session kitty-tabs kitty-toast; do
+for m in kitty-agents kitty-session kitty-simulator kitty-tabs kitty-toast; do
   rsync -a --delete --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' "$APP/mods/$m/" "$REPO/mods/$m/"
 done
 mkdir -p "$REPO/layouts" "$REPO/keys" "$REPO/statusline"

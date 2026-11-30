@@ -7,7 +7,7 @@ APP="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 
 echo "1/5 Mods and layout"
 mkdir -p "$APP/mods" "$APP/layouts"
-for m in kitty-agents kitty-session kitty-tabs kitty-toast; do
+for m in kitty-agents kitty-session kitty-simulator kitty-tabs kitty-toast; do
   rsync -a --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' "$REPO/mods/$m/" "$APP/mods/$m/"
 done
 cp "$REPO/layouts/kitty.json" "$APP/layouts/kitty.json"
