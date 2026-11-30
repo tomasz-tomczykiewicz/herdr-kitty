@@ -1,19 +1,23 @@
-// "Simulator" panel: the iOS Simulators (boot, shut down), every running `flutter run` on this
+// "Apple Simulator" panel: the iOS Simulators (boot, shut down), every running `flutter run` on this
 // Mac with Hot reload / Hot restart (SIGUSR1 / SIGUSR2, which flutter_tools listens for), Run for
-// the selected simulator, and the app's `flutter:` lines from that simulator's unified log.
+// the selected simulator with a run configuration (VS Code's launch.json, else the Xcode schemes),
+// and the app's `flutter:` lines from that simulator's unified log.
 //
 // Works only while the screen is shown: hidden copies keep their timer but do nothing.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { exec, focused, layout, run, theme, home, checking, settings } from "herdr";
-import { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv } from "./sim.js";
+import { exec, focused, layout, run, theme, home, checking, settings, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
+import * as fs from "fs/promises";
+import { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv,
+  parseLaunch, schemeConfigs, pickConfig, fallbackFolders } from "./sim.js";
 import { parseLog, createBuffer, startArg, rowLines, wrapLines, longestLine } from "./logs.js";
 
 const DEVICES_EVERY = 5000, LOGS_EVERY = 2000;
 const XCRUN = "Xcode command line tools not found (xcrun).";
 const GREEN = "#3fb950", AMBER = "#d29922", RED = "#f85149", GREY = "#8b949e";
 const PREDICATE = 'eventMessage BEGINSWITH "flutter:"';
+const CONFIG = "kitty.simConfig"; // the chosen run configuration's name; the popup sets it
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -34,6 +38,26 @@ const base = (p) => String(p ?? "").split("/").filter(Boolean).pop() ?? "";
 const firstLine = (s) => String(s ?? "").trim().split("\n")[0];
 const load = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const save = (key, value) => { try { localStorage.setItem(key, value); } catch { /* per-viewer convenience */ } };
+const remembered = () => shared(CONFIG) ?? load("config");
+
+// The first of `dirs` that holds `file`.
+async function firstWith(dirs, file) {
+  for (const d of dirs) {
+    try { if (await fs.exists(`${d}/${file}`)) return d; } catch { /* unreadable: skip */ }
+  }
+  return null;
+}
+
+// Dart configurations from the nearest .vscode/launch.json at or above `dir`.
+async function launchConfigs(dir) {
+  const ws = dir ? await firstWith(pubspecCandidates(dir), ".vscode/launch.json") : null;
+  if (!ws) return [];
+  try { return parseLaunch(await fs.readFile(`${ws}/.vscode/launch.json`, "utf8"), ws); } catch { return []; }
+}
+
+async function schemes(project) {
+  try { return await fs.readdir(`${project}/ios/Runner.xcodeproj/xcshareddata/xcschemes`); } catch { return []; }
+}
 
 // Runs a command; resolves to null on success or a one-line reason.
 async function attempt(cmd, args, timeout = 60000) {
@@ -55,12 +79,13 @@ async function openSimulatorApp() {
 
 export default class Simulator extends View {
   init(_props, cx) {
+    if (props()?.configMenu) return;
     this.devices = [];
     this.sessions = [];
     this.folders = {}; // pid → working folder of that flutter run
-    this.folder = null; // where Run starts: nearest pubspec.yaml at or above the focused folder
+    this.folder = null; // where Run starts: nearest pubspec.yaml at or above the focused folder, else a fallback
+    this.configs = []; // run configurations: launch.json's Dart ones, else one per Xcode scheme
     this.selected = null;
-    this.flavor = load("flavor") ?? "stg";
     this.buffer = createBuffer();
     this.query = "";
     this.proc = null;
@@ -75,8 +100,6 @@ export default class Simulator extends View {
     this.cols = 0; // characters per log row, from the list's width
     this.wrap = load("wrap") !== "0"; // long log lines wrap (default) or run on
     this.scroll = VirtualListScrollHandle.new();
-    this.flavorInput = InputState.new({ placeholder: "flavor", value: this.flavor });
-    this.flavorInput.on("change", (_e, cx) => { this.flavor = this.flavorInput.value(); save("flavor", this.flavor); cx.notify(); });
     this.filterInput = InputState.new({ placeholder: "Filter" });
     this.filterInput.on("change", (_e, cx) => { this.query = this.filterInput.value(); this.scroll.scroll_to_bottom(); cx.notify(); });
     if (checking()) return;
@@ -140,13 +163,24 @@ export default class Simulator extends View {
     } catch { /* ps is always there; keep the last list */ }
   }
 
+  config() {
+    return pickConfig(this.configs, remembered());
+  }
+
+  // The focused terminal's Flutter project (a worktree runs in the worktree); without one, the
+  // configuration's cwd, the last Run's folder or a running session's. Then its configurations.
   async readFolder() {
-    const cwd = focused()?.cwd;
-    if (!cwd) { this.folder = null; return; }
-    try {
-      const r = await exec("sh", ["-c", 'for d; do [ -f "$d/pubspec.yaml" ] && { echo "$d"; exit; }; done', "x", ...pubspecCandidates(cwd)], { timeout: 5000 });
-      this.folder = r.stdout.trim() || null;
-    } catch { this.folder = null; }
+    const cwd = focused()?.cwd ?? null;
+    let folder = cwd ? await firstWith(pubspecCandidates(cwd), "pubspec.yaml") : null;
+    let configs = await launchConfigs(folder ?? cwd);
+    if (!folder) {
+      const configCwd = pickConfig(configs, remembered())?.cwd ?? null;
+      folder = await firstWith(fallbackFolders({ configCwd, last: load("lastFolder"), sessions: Object.values(this.folders) }), "pubspec.yaml");
+      if (folder && !configs.length) configs = await launchConfigs(folder);
+    }
+    if (!configs.length) configs = schemeConfigs(folder ? await schemes(folder) : []);
+    this.folder = folder;
+    this.configs = configs;
   }
 
   // Logs follow the selected simulator: a switch starts a fresh buffer (the last 2 minutes).
@@ -242,18 +276,49 @@ export default class Simulator extends View {
   }
 
   start(d, cx) {
-    const flavor = this.flavor.trim(), folder = this.folder;
-    if (!flavor || !folder || !d?.booted) return;
+    const config = this.config(), folder = this.folder;
+    if (!config || !folder || !d?.booted) return;
     const dir = `${home()}/.cache/kitty-herdr`;
+    save("lastFolder", folder);
     cx.spawn(async (cx) => {
       await attempt("mkdir", ["-p", dir], 5000);
-      run("tab.new", { name: "flutter run", folder, argv: runArgv(flavor, d.udid, `${dir}/flutter-${d.udid}.pid`) });
+      run("tab.new", { name: "flutter run", folder, argv: runArgv(config, d.udid, `${dir}/flutter-${d.udid}.pid`, folder) });
       this.flash(cx, "Started flutter run in a new tab.");
       this.devicesAt = 0;
     });
   }
 
+  openConfigs() {
+    const names = this.configs.map((c) => c.name);
+    if (!names.length) return;
+    openOverlay({ mod: "kitty-simulator", kind: "popup", width: 220, height: 10 + 30 * names.length,
+      props: { configMenu: { names, selected: this.config()?.name ?? null } } });
+  }
+
   // --- look -----------------------------------------------------------------
+
+  // The popup the run-configuration button opens (this mod, in an overlay).
+  configMenu(t, { names, selected }) {
+    return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
+      .children(names.map((name, i) => h_flex().id(`cfg-${i}`).h(30).px(8).gap(8).flex_none().rounded(7).items_center()
+        .text_color(t.foreground).cursor_pointer().hover((el) => el.bg(t.hover))
+        .on_click(() => {
+          save("config", name);
+          setShared(CONFIG, name);
+          closeOverlay(props().overlay);
+        })
+        .child(div().flex_1().min_w(0).truncate().when(name === selected, (el) => el.font_medium()).child(name))
+        .when(name === selected, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child("✓")))));
+  }
+
+  dropdown(t, config) {
+    return h_flex().id("sim-config").flex_none().max_w(170).h(24).px(8).gap(6).items_center().rounded(6).text_size(11.5).font_medium()
+      .bg(t.background).text_color(t.foreground).border_1().border_color(t.border)
+      .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => this.openConfigs())
+      .tooltip(config.args.length ? config.args.join(" ") : "flutter run with no arguments")
+      .child(div().min_w(0).truncate().child(config.name))
+      .child(div().flex_none().text_size(10).text_color(t.dim).child("▾"));
+  }
 
   pill(text, color) {
     return div().flex_none().px(7).h(18).rounded(9).flex().items_center().bg(color + "24")
@@ -353,13 +418,13 @@ export default class Simulator extends View {
   runCard(t, d) {
     const rs = runState({ device: d, sessions: this.sessions, devices: this.devices, folder: this.folder });
     if (!rs.show) return null;
-    const flavor = this.flavor.trim();
-    const enabled = rs.enabled && Boolean(flavor) && d.booted;
-    const hint = !d.booted ? "Boot this simulator to run the app." : rs.hint ?? (flavor ? null : "Enter a flavor.");
+    const config = this.config();
+    const enabled = rs.enabled && Boolean(config) && d.booted;
+    const hint = !d.booted ? "Boot this simulator to run the app." : rs.hint;
     return this.card(t)
       .child(this.heading(t, `Run on ${d.name}`))
       .child(h_flex().gap(8).items_center()
-        .child(this.field(t, "sim-flavor", this.flavorInput).w(84).flex_none())
+        .when(Boolean(config), (el) => el.child(this.dropdown(t, config)))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).when(Boolean(this.folder), (el) => el.tooltip(this.folder))
           .child(this.folder ? base(this.folder) : ""))
         .child(this.button(t, "sim-run", "Run", (cx) => this.start(d, cx), { primary: true, enabled })))
@@ -418,6 +483,7 @@ export default class Simulator extends View {
 
   render(cx) {
     const t = theme();
+    if (props()?.configMenu) return this.configMenu(t, props().configMenu);
     // Opened again after being hidden: refresh now, not on the next tick.
     const isShown = shown();
     if (isShown && !this.wasShown && !checking()) {
@@ -431,7 +497,7 @@ export default class Simulator extends View {
     const runCard = this.runCard(t, d);
     return v_flex().id("kitty-simulator").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().font_semibold().child("Simulator"))
+        .child(div().font_semibold().child("Apple Simulator"))
         .child(div().flex_1())
         .child(this.button(t, "sim-open", "Open Simulator", (cx) => this.openApp(cx))))
       .when(Boolean(this.error) || Boolean(note), (el) => el.child(div().flex_none().px(14).py(6).truncate().text_size(11.5).border_b(1).border_color(t.border)

@@ -87,7 +87,104 @@ export function pubspecCandidates(cwd) {
 
 const q = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
 
-export function runArgv(flavor, udid, pidFile) {
-  const cmd = `fvm flutter run --flavor ${q(flavor)} -d ${q(udid)} --pid-file ${q(pidFile)}`;
-  return ["/bin/zsh", "-lic", `${cmd}; exec /bin/zsh -il`];
+// The config's args without a device (the panel picks it).
+function withoutDevice(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    if (a === "-d" || a === "--device-id") i++;
+    else if (a.startsWith("--device-id=") || (a.startsWith("-d") && !a.startsWith("--"))) continue;
+    else out.push(a);
+  }
+  return out;
+}
+
+// -t for the config's program, relative to the project so a worktree runs its own copy;
+// null for the default lib/main.dart.
+function target(program, cwd, folder) {
+  if (!program) return null;
+  let p = String(program);
+  for (const base of [folder, cwd]) {
+    const b = base ? String(base).replace(/\/+$/, "") : "";
+    if (b && p.startsWith(b + "/")) { p = p.slice(b.length + 1); break; }
+  }
+  return p === "lib/main.dart" ? null : p;
+}
+
+// `fvm flutter run` for a run configuration in a login shell; the tab stays open after it ends.
+export function runArgv(config, udid, pidFile, folder) {
+  const t = target(config?.program, config?.cwd, folder);
+  const words = ["fvm flutter run", ...withoutDevice(config?.args ?? []).map(q),
+    ...(t ? ["-t", q(t)] : []), "-d", q(udid), "--pid-file", q(pidFile)];
+  return ["/bin/zsh", "-lic", `${words.join(" ")}; exec /bin/zsh -il`];
+}
+
+// --- run configurations ---------------------------------------------------------
+
+// JSONC -> JSON: drops // and /* */ comments and trailing commas, leaving strings alone.
+function stripJsonc(text) {
+  const s = String(text);
+  let out = "", i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < s.length && s[j] !== '"') j += s[j] === "\\" ? 2 : 1;
+      out += s.slice(i, j + 1);
+      i = j + 1;
+    } else if (c === "/" && s[i + 1] === "/") {
+      while (i < s.length && s[i] !== "\n") i++;
+    } else if (c === "/" && s[i + 1] === "*") {
+      const end = s.indexOf("*/", i + 2);
+      i = end < 0 ? s.length : end + 2;
+    } else if (c === ",") {
+      let j = i + 1;
+      while (j < s.length && /\s/.test(s[j])) j++;
+      if (s[j] !== "}" && s[j] !== "]") out += c;
+      i++;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+// A .vscode/launch.json -> its Dart launch configurations, `${workspaceFolder}` filled in.
+export function parseLaunch(text, workspaceFolder) {
+  let data;
+  try { data = JSON.parse(stripJsonc(text)); } catch { return []; }
+  const list = Array.isArray(data?.configurations) ? data.configurations : [];
+  const fill = (v) => typeof v === "string" ? v.split("${workspaceFolder}").join(workspaceFolder) : null;
+  return list.filter((c) => c && c.type === "dart" && c.request === "launch").map((c) => ({
+    name: String(c.name ?? "Dart"),
+    args: Array.isArray(c.args) ? c.args.map((a) => fill(String(a))) : [],
+    program: fill(c.program),
+    cwd: fill(c.cwd),
+  }));
+}
+
+// Xcode scheme files -> one configuration per flavor (Runner is not one); none -> plain `flutter run`.
+export function schemeConfigs(fileNames) {
+  const flavors = fileNames.filter((f) => f.endsWith(".xcscheme")).map((f) => f.slice(0, -9))
+    .filter((n) => n && n !== "Runner").sort();
+  if (!flavors.length) return [{ name: "flutter run", args: [], program: null, cwd: null }];
+  return flavors.map((f) => ({ name: f, args: ["--flavor", f], program: null, cwd: null }));
+}
+
+const flavorOf = (args) => {
+  const i = args.indexOf("--flavor");
+  if (i >= 0) return args[i + 1] ?? null;
+  const a = args.find((x) => String(x).startsWith("--flavor="));
+  return a ? a.slice(9) : null;
+};
+
+// The remembered configuration, else the stg one, else the first.
+export function pickConfig(configs, remembered) {
+  return configs.find((c) => c.name === remembered) ?? configs.find((c) => flavorOf(c.args) === "stg") ?? configs[0] ?? null;
+}
+
+// Where Run may start when the focused folder has no pubspec.yaml, in order.
+export function fallbackFolders({ configCwd, last, sessions }) {
+  return [...new Set([configCwd, last, ...sessions].filter(Boolean))];
 }

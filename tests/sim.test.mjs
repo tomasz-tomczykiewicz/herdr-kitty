@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 
-const { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv } =
+const { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv,
+  parseLaunch, schemeConfigs, pickConfig, fallbackFolders } =
   await import(`${homedir()}/.config/herdr-app/mods/kitty-simulator/sim.js`);
 
 test("parseDevices: iOS only, booted first, runtime label", () => {
@@ -74,16 +75,94 @@ test("pubspecCandidates: nearest first, stops before /", () => {
   assert.deepEqual(pubspecCandidates("/a/b/"), ["/a/b", "/a"]);
 });
 
-test("runArgv: login shell, quoted, tab stays open", () => {
-  assert.deepEqual(runArgv("stg", "A-1", "/h/.cache/x.pid"), ["/bin/zsh", "-lic",
-    "fvm flutter run --flavor 'stg' -d 'A-1' --pid-file '/h/.cache/x.pid'; exec /bin/zsh -il"]);
-  assert.match(runArgv("it's", "A", "/p")[2], /'it'\\''s'/);
+test("runArgv: config args, device from the panel, login shell, quoted, tab stays open", () => {
+  const stg = { name: "Flutter STG", args: ["--flavor", "stg"], program: "/w/app/lib/main.dart", cwd: "/w/app" };
+  assert.deepEqual(runArgv(stg, "A-1", "/h/.cache/x.pid", "/w/app/.worktrees/x"), ["/bin/zsh", "-lic",
+    "fvm flutter run '--flavor' 'stg' -d 'A-1' --pid-file '/h/.cache/x.pid'; exec /bin/zsh -il"]);
+  assert.match(runArgv({ args: ["--flavor", "it's"] }, "A", "/p", "/r")[2], /'it'\\''s'/);
+  assert.equal(runArgv({ name: "flutter run", args: [], program: null, cwd: null }, "A", "/p", "/r")[2],
+    "fvm flutter run -d 'A' --pid-file '/p'; exec /bin/zsh -il");
 });
 
-test("wiring: top-bar button and layout entry for the Simulator panel", () => {
+test("runArgv: drops -d / --device-id from the config's args", () => {
+  const c = { args: ["-d", "x", "--device-id=y", "-dz", "--device-id", "w", "--dart-define=A=1", "--flavor", "stg"] };
+  assert.equal(runArgv(c, "U", "/p", "/r")[2],
+    "fvm flutter run '--dart-define=A=1' '--flavor' 'stg' -d 'U' --pid-file '/p'; exec /bin/zsh -il");
+});
+
+test("runArgv: -t only for a program other than lib/main.dart, relative to the project", () => {
+  const cmd = (program, folder = "/w/app") => runArgv({ args: [], program, cwd: "/w/app" }, "U", "/p", folder)[2];
+  assert.match(cmd("/w/app/lib/main_dev.dart"), /run -t 'lib\/main_dev\.dart' -d/);
+  // A worktree runs its own copy of the config's program.
+  assert.match(cmd("/w/app/lib/main_dev.dart", "/w/app/.worktrees/x"), /run -t 'lib\/main_dev\.dart' -d/);
+  assert.match(cmd("/w/app/.worktrees/x/lib/main_dev.dart", "/w/app/.worktrees/x"), /run -t 'lib\/main_dev\.dart' -d/);
+  assert.match(cmd("lib/other.dart"), /run -t 'lib\/other\.dart' -d/);
+  assert.match(cmd("/elsewhere/main.dart"), /run -t '\/elsewhere\/main\.dart' -d/);
+  assert.doesNotMatch(cmd("/w/app/lib/main.dart"), / -t /);
+  assert.doesNotMatch(cmd("lib/main.dart"), / -t /);
+});
+
+test("parseLaunch: Dart launch configs, ${workspaceFolder} substituted, JSONC tolerated", () => {
+  const text = `{
+    // VS Code writes comments and trailing commas
+    "version": "0.2.0",
+    "configurations": [
+      { "name": "C#: Api", "type": "dotnet", "request": "launch", "projectPath": "\${workspaceFolder}/api/Api.csproj" },
+      /* the app */
+      {
+        "name": "Flutter STG",
+        "request": "launch",
+        "type": "dart",
+        "program": "\${workspaceFolder}/app/lib/main.dart",
+        "cwd": "\${workspaceFolder}/app",
+        "args": ["--flavor", "stg", "--dart-define=URL=https://x.io//a",],
+      },
+      { "name": "Attach", "type": "dart", "request": "attach" },
+      { "name": "Plain", "type": "dart", "request": "launch" },
+    ],
+  }`;
+  assert.deepEqual(parseLaunch(text, "/w"), [
+    { name: "Flutter STG", args: ["--flavor", "stg", "--dart-define=URL=https://x.io//a"], program: "/w/app/lib/main.dart", cwd: "/w/app" },
+    { name: "Plain", args: [], program: null, cwd: null },
+  ]);
+  assert.deepEqual(parseLaunch("{ nope", "/w"), []);
+  assert.deepEqual(parseLaunch('{"version": "0.2.0"}', "/w"), []);
+  assert.deepEqual(parseLaunch('{"configurations": [{"name": "s", "type": "dart", "request": "launch", "args": "x"}]}', "/w"),
+    [{ name: "s", args: [], program: null, cwd: null }]);
+});
+
+test("schemeConfigs: one per Xcode scheme but Runner, else plain flutter run", () => {
+  assert.deepEqual(schemeConfigs(["stg.xcscheme", "Runner.xcscheme", "local.xcscheme", "notes.txt"]), [
+    { name: "local", args: ["--flavor", "local"], program: null, cwd: null },
+    { name: "stg", args: ["--flavor", "stg"], program: null, cwd: null },
+  ]);
+  const plain = [{ name: "flutter run", args: [], program: null, cwd: null }];
+  assert.deepEqual(schemeConfigs(["Runner.xcscheme"]), plain);
+  assert.deepEqual(schemeConfigs([]), plain);
+});
+
+test("pickConfig: remembered name, else --flavor stg, else first", () => {
+  const c = (name, args) => ({ name, args, program: null, cwd: null });
+  const list = [c("Flutter PROD", ["--flavor", "prod"]), c("Flutter STG", ["--flavor", "stg"]), c("Flutter LOCAL", ["--flavor=local"])];
+  assert.equal(pickConfig(list, "Flutter LOCAL").name, "Flutter LOCAL");
+  assert.equal(pickConfig(list, "gone").name, "Flutter STG");
+  assert.equal(pickConfig(list, null).name, "Flutter STG");
+  assert.equal(pickConfig([c("A", []), c("B", ["--flavor=stg"])], null).name, "B");
+  assert.equal(pickConfig([c("A", []), c("B", ["--flavor", "prod"])], null).name, "A");
+  assert.equal(pickConfig([], "A"), null);
+});
+
+test("fallbackFolders: config cwd, last Run, running sessions; no blanks or repeats", () => {
+  assert.deepEqual(fallbackFolders({ configCwd: "/w/app", last: "/w/b", sessions: ["/w/c", null, "/w/app"] }), ["/w/app", "/w/b", "/w/c"]);
+  assert.deepEqual(fallbackFolders({ configCwd: null, last: null, sessions: [] }), []);
+});
+
+test("wiring: top-bar button and layout entry for the Apple Simulator panel", () => {
   const app = `${homedir()}/.config/herdr-app`;
   const tabs = readFileSync(`${app}/mods/kitty-tabs/main.js`, "utf8");
-  assert.ok(tabs.includes('panelButton("simulator", "Simulator"'), "kitty-tabs has no Simulator button");
+  assert.ok(tabs.includes('panelButton("simulator", "Apple Simulator"'), "kitty-tabs has no Apple Simulator button");
+  const mod = JSON.parse(readFileSync(`${app}/mods/kitty-simulator/mod.json`, "utf8"));
+  assert.equal(mod.title, "Apple Simulator");
   const enabled = /const enabled = \[([^\n]*)\];/.exec(tabs);
   assert.ok(enabled && enabled[1].includes('"simulator"'), "kitty-tabs `enabled` lacks \"simulator\"");
   const find = (n, id) => n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean) ?? null;
