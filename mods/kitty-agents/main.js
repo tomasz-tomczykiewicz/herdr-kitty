@@ -397,6 +397,7 @@ export default class Agents extends View {
     const st = kidStatus(k, this.listed);
     const pic = this.cat(k.address, 14, st === "working");
     const on = k.address === shown;
+    const un = isUnread(this.unread, k.address);
     return h_flex()
       .id(`sub-${k.address}`)
       .pl(39)
@@ -415,7 +416,8 @@ export default class Agents extends View {
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .child(div().flex_1().truncate().text_color(on || un ? t.foreground : t.muted).when(un, (el) => el.font_semibold()).child(k.name || k.template || k.program?.name || k.address))
+      .when(un, (el) => el.child(div().size(8).mr(6).rounded(4).flex_none().bg(UNREAD)))
       .child(this.status(t, { status: st }, compact));
   }
 
