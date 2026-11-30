@@ -7,10 +7,24 @@ const MODS = `${homedir()}/.config/herdr-app/mods`;
 const { menuItems, runItem, menuHeight } = await import(`${MODS}/kitty-agents/menu.js`);
 
 const labels = (items) => items.map((i) => (i.sep ? "—" : i.label));
-const one = { agents: [{ address: "t1", pinned: false }], tab: "tb1", space: "sp1" };
+const one = { agents: [{ address: "t1", pinned: false, status: "idle", seq: 1 }], tab: "tb1", space: "sp1" };
 
 test("an agent in a tab gets the agent items, then the tab items", () => {
   assert.deepEqual(labels(menuItems(one, {})), ["Mark as unread", "Pin to the top", "—", "Rename tab", "New tab", "Close tab"]);
+});
+
+test("a finished agent not looked at offers Mark as read; once read, Mark as unread", () => {
+  const t = { ...one, agents: [{ address: "t1", pinned: false, status: "done", seq: 4 }] };
+  assert.equal(labels(menuItems(t, {}))[0], "Mark as read");
+  assert.equal(labels(menuItems(t, {}, { t1: 4 }))[0], "Mark as unread");
+});
+
+test("Mark as read on a finished agent remembers it as read", () => {
+  const store = { "kitty.unread": {}, "kitty.readDone": {} };
+  const api = { run: () => {}, shared: (k) => store[k], setShared: (k, v) => { store[k] = v; }, focusedTerminal: () => null, now: () => 5 };
+  runItem("unread", { ...one, agents: [{ address: "t1", pinned: false, status: "done", seq: 4 }] }, api);
+  assert.deepEqual(store["kitty.readDone"], { t1: 4 });
+  assert.deepEqual(store["kitty.unread"], {});
 });
 
 test("unread and pinned flip their labels", () => {
@@ -25,13 +39,13 @@ test("a tab without agents gets only tab items; an agent without a pane only age
 
 test("runItem acts on every agent of the target and on its tab", () => {
   const calls = [];
-  let state = {};
-  const api = { run: (c, a) => calls.push([c, a]), shared: () => state, setShared: (_k, v) => { state = v; }, focusedTerminal: () => null, now: () => 5 };
+  const store = {};
+  const api = { run: (c, a) => calls.push([c, a]), shared: (k) => store[k], setShared: (k, v) => { store[k] = v; }, focusedTerminal: () => null, now: () => 5 };
   const two = { agents: [{ address: "t1", pinned: true }, { address: "t2", pinned: false }], tab: "tb1", space: "sp1" };
   runItem("unread", two, api);
-  assert.deepEqual(Object.keys(state), ["t1", "t2"]);
+  assert.deepEqual(Object.keys(store["kitty.unread"]), ["t1", "t2"]);
   runItem("unread", two, api);
-  assert.deepEqual(state, {});
+  assert.deepEqual(store["kitty.unread"], {});
   runItem("pin", two, api);
   runItem("rename", two, api);
   runItem("new", two, api);

@@ -2,18 +2,20 @@
 // exact copy of this file and unread.js: a mod cannot import from another; a test checks the
 // copies match), so both offer the same things. Add an item here, not in one of them.
 // Tab-only extras (tab groups) stay in kitty-tabs. Pure: tested with Node.
-// target: { agents: [{address, pinned}], tab: tabId | null, space: spaceId | null }
-import { isUnread, markRead, markUnread } from "./unread.js";
+// target: { agents: [{address, pinned, status, seq}], tab: tabId | null, space: spaceId | null }
+import { isUnread, markRead, markUnread, readDone, seenStatus } from "./unread.js";
 
 const UNREAD = "kitty.unread";
-const anyUnread = (target, state) => target.agents.some((a) => isUnread(state, a.address));
+const READ_DONE = "kitty.readDone";
+// Something new: marked unread, or finished and not looked at (nor marked read).
+const anyNew = (target, unread, seen) => target.agents.some((a) => isUnread(unread, a.address) || seenStatus(a, seen) === "done");
 const allPinned = (target) => target.agents.length > 0 && target.agents.every((a) => a.pinned);
 
 // → [{id, label} | {sep: true}]
-export function menuItems(target, unreadState) {
+export function menuItems(target, unreadState, readDoneState) {
   const agent = target.agents.length
     ? [
-        { id: "unread", label: anyUnread(target, unreadState) ? "Mark as read" : "Mark as unread" },
+        { id: "unread", label: anyNew(target, unreadState, readDoneState) ? "Mark as read" : "Mark as unread" },
         { id: "pin", label: allPinned(target) ? "Unpin" : "Pin to the top" },
       ]
     : [];
@@ -27,9 +29,14 @@ export function menuItems(target, unreadState) {
 export function runItem(id, target, api) {
   if (id === "unread") {
     let state = api.shared(UNREAD);
-    const read = anyUnread(target, state);
-    for (const a of target.agents) state = read ? markRead(state, a.address) : markUnread(state, a.address, api.focusedTerminal(), api.now());
+    let seen = api.shared(READ_DONE);
+    const read = anyNew(target, state, seen);
+    for (const a of target.agents) {
+      state = read ? markRead(state, a.address) : markUnread(state, a.address, api.focusedTerminal(), api.now());
+      if (read && a.status === "done") seen = readDone(seen, a);
+    }
     api.setShared(UNREAD, state);
+    if (read) api.setShared(READ_DONE, seen);
   } else if (id === "pin") {
     const pinned = !allPinned(target);
     for (const a of target.agents) api.run("terminal.pin", { terminal: a.address, pinned });

@@ -39,3 +39,23 @@ export function settle(state, focusedAddress, now) {
   }
   return changed ? next : prev;
 }
+
+// "Mark as read" on a finished agent: Herdr has no command to clear its done (only looking
+// at it does), so we remember it as read: shared "kitty.readDone", address → its seq then.
+// Read stays until the agent changes again (seq moves on) or stops being done.
+export function readDone(seen, agent) {
+  return { ...(seen && typeof seen === "object" ? seen : {}), [agent.address]: agent.seq };
+}
+
+// The status to show: done reads as idle once marked read.
+export function seenStatus(agent, seen) {
+  return agent.status === "done" && seen && typeof seen === "object" && seen[agent.address] === agent.seq ? "idle" : agent.status;
+}
+
+// Drops marks that no longer apply; the same object when nothing changed.
+export function pruneReadDone(seen, list) {
+  const prev = seen && typeof seen === "object" ? seen : {};
+  const live = new Map(list.map((a) => [a.address, a]));
+  const next = Object.fromEntries(Object.entries(prev).filter(([addr, seq]) => live.get(addr)?.status === "done" && live.get(addr)?.seq === seq));
+  return Object.keys(next).length === Object.keys(prev).length && prev === seen ? seen : next;
+}

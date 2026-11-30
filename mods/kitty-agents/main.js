@@ -5,7 +5,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { assign, catPath, variantOf } from "./cats.js";
 import { LIST_SCRIPT, parseSubagents, lastText, treeRows } from "./subagents.js";
 import { menuItems, runItem, menuHeight } from "./menu.js";
-import { settle, isUnread } from "./unread.js";
+import { settle, isUnread, seenStatus, pruneReadDone } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
 import { assignSlots, addressOf } from "./slots.js";
 import { badgeText } from "./badge.js";
@@ -329,11 +329,11 @@ export default class Agents extends View {
     const pane = panes().find((p) => p.terminal === address);
     const tab = a?.tab ?? pane?.tab ?? null;
     const space = a?.space ?? (tab ? spaces().find((s) => s.tabs.some((x) => x.id === tab))?.id : null) ?? null;
-    return { agents: [{ address, pinned: a ? a.pinned : Boolean(k?.labels?.["herdr.pinned"]) }], tab, space };
+    return { agents: [{ address, pinned: a ? a.pinned : Boolean(k?.labels?.["herdr.pinned"]), status: a?.status ?? null, seq: a?.seq ?? null }], tab, space };
   }
 
   openAgentMenu(address) {
-    const items = menuItems(this.menuTarget(address), shared("kitty.unread"));
+    const items = menuItems(this.menuTarget(address), shared("kitty.unread"), shared("kitty.readDone"));
     openOverlay({ mod: "kitty-agents", kind: "popup", width: 220, height: menuHeight(items), props: { agentMenu: address } });
   }
 
@@ -342,7 +342,7 @@ export default class Agents extends View {
     const target = this.menuTarget(address);
     const api = { run, shared, setShared, focusedTerminal: () => focused()?.terminal ?? null, now: () => Date.now() };
     return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
-      .children(menuItems(target, shared("kitty.unread")).map((item, i) => item.sep
+      .children(menuItems(target, shared("kitty.unread"), shared("kitty.readDone")).map((item, i) => item.sep
         ? div().h(1).my(4).mx(4).flex_none().bg(t.border)
         : h_flex().id(`am-${item.id}`).h(30).px(8).flex_none().rounded(7).items_center().text_color(t.foreground)
           .hover((el) => el.bg(t.hover)).cursor_pointer()
@@ -436,7 +436,12 @@ export default class Agents extends View {
     if (props()?.agentMenu) return this.agentMenu(t, props().agentMenu);
     const collapsed = narrow();
     const sort = sortOf();
-    let list = agents();
+    // A finished agent marked read (menu.js) reads as idle everywhere here, badge included.
+    const raw = agents();
+    const readSeen = shared("kitty.readDone") ?? {};
+    const keep = pruneReadDone(readSeen, raw);
+    if (keep !== readSeen) cx.spawn(async () => setShared("kitty.readDone", keep));
+    let list = raw.map((a) => (seenStatus(a, keep) === a.status ? a : { ...a, status: "idle" }));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
     this.migratePins(all);

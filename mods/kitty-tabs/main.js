@@ -3,6 +3,7 @@ import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, agents, focused, run, openOverlay, closeOverlay, theme, window, shared, setShared, layout, settings, props } from "herdr";
 // The menu the agents sidebar shows too: edit kitty-agents/menu.js and copy it here.
 import { menuItems, runItem, menuHeight } from "./menu.js";
+import { seenStatus } from "./unread.js";
 import { COLORS, hexOf, addToNewGroup, addToGroup, removeFromGroup, renameGroup, recolorGroup, toggleCollapsed, ungroup, prune, layoutBar, moveIndex, normalizeMove, groupMoves, tabMove, liveTarget } from "./groups.js";
 
 // kitty: Chrome-style tab groups (see groups.js), kept per space in shared state.
@@ -10,7 +11,13 @@ const GROUPS = "kitty.tabGroups";
 const groupsState = () => shared(GROUPS) ?? {};
 const tabsOf = (spaceId) => spaces().find((s) => s.id === spaceId)?.tabs ?? [];
 // What the shared right-click menu acts on: the tab and the agents in it.
-const menuTarget = (tab, space) => ({ agents: agents().filter((a) => a.tab === tab).map((a) => ({ address: a.address, pinned: a.pinned })), tab, space });
+const menuTarget = (tab, space) => ({ agents: agents().filter((a) => a.tab === tab).map((a) => ({ address: a.address, pinned: a.pinned, status: a.status, seq: a.seq })), tab, space });
+// A tab's done dot goes once every finished agent in it was marked read (menu.js).
+const tabStatus = (tab) => {
+  if (tab.status !== "done") return tab.status;
+  const seen = shared("kitty.readDone") ?? {};
+  return agents().some((a) => a.tab === tab.id && seenStatus(a, seen) === "done") ? "done" : null;
+};
 const groupName = (g) => g?.name || "Group";
 // Dark text reads on all of Chrome's light group colors.
 const ON_COLOR = "#202124";
@@ -147,7 +154,7 @@ export default class Tabs extends View {
     const target = menuTarget(tab, space);
     const api = { run, shared, setShared, focusedTerminal: () => focused()?.terminal ?? null, now: () => Date.now() };
     return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
-      .children(menuItems(target, shared("kitty.unread")).map((item) => item.sep
+      .children(menuItems(target, shared("kitty.unread"), shared("kitty.readDone")).map((item) => item.sep
         ? this.separator(t)
         : this.menuItem(t, `tm-${item.id}`, item.label, () => { runItem(item.id, target, api); close(); })))
       .child(this.separator(t))
@@ -350,7 +357,7 @@ export default class Tabs extends View {
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
           const n = (spaceGroups?.groups ?? []).filter((g) => g.id !== spaceGroups?.tabs?.[c.id]).length + (spaceGroups?.tabs?.[c.id] ? 1 : 0);
-          const common = menuHeight(menuItems(menuTarget(c.id, space.id), shared("kitty.unread")));
+          const common = menuHeight(menuItems(menuTarget(c.id, space.id), shared("kitty.unread"), shared("kitty.readDone")));
           openOverlay({ mod: "kitty-tabs", kind: "popup", width: 220, height: common + 9 + 30 * (1 + n), props: { tabMenu: { tab: c.id, space: space.id } } });
         })
         // A tab in a group carries the group's color underneath, like Chrome.
@@ -359,7 +366,7 @@ export default class Tabs extends View {
         .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
         .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
+        .when(tabStatus(c) === "blocked" || tabStatus(c) === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
     };
     // A group's label: click folds or unfolds it, right click edits it.

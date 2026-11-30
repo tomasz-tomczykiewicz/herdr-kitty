@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 
-const { markUnread, markRead, settle, isUnread } = await import(`${homedir()}/.config/herdr-app/mods/kitty-agents/unread.js`);
+const { markUnread, markRead, settle, isUnread, readDone, seenStatus, pruneReadDone } = await import(`${homedir()}/.config/herdr-app/mods/kitty-agents/unread.js`);
 const NOW = 1_800_000_000_000;
 
 test("oznaczony w tle znika po wejściu w niego", () => {
@@ -37,4 +37,21 @@ test("stare oznaczenia (>7 dni) znikają, śmieci ignorowane", () => {
   assert.ok(!isUnread(null, "t7"));
   assert.ok(!isUnread({ t7: "x" }, "t7"));
   assert.deepEqual(settle({ t7: "x" }, null, NOW), {});
+});
+
+test("a finished agent marked read shows idle until it changes again", () => {
+  const a = { address: "t1", status: "done", seq: 7 };
+  const seen = readDone({}, a);
+  assert.equal(seenStatus(a, seen), "idle");
+  assert.equal(seenStatus({ ...a, seq: 8 }, seen), "done");
+  assert.equal(seenStatus({ address: "t1", status: "working", seq: 7 }, seen), "working");
+  assert.equal(seenStatus(a, {}), "done");
+});
+
+test("pruneReadDone keeps only agents still done at the same seq; same object when nothing changed", () => {
+  const seen = { t1: 7, t2: 3 };
+  const list = [{ address: "t1", status: "done", seq: 7 }, { address: "t2", status: "working", seq: 4 }];
+  assert.deepEqual(pruneReadDone(seen, list), { t1: 7 });
+  const kept = { t1: 7 };
+  assert.equal(pruneReadDone(kept, list), kept);
 });
