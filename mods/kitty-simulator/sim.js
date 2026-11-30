@@ -104,7 +104,7 @@ export function runState({ device, sessions, devices, folder }) {
     show: !!device && !covered,
     enabled: !!folder,
     warn: unmatched ? "A flutter run with no matching simulator may already target this one." : null,
-    hint: folder ? null : "No Flutter project found: focus a terminal in one, or run it once.",
+    hint: folder ? null : "No Flutter project found: focus a terminal in one, or choose a folder in the menu.",
   };
 }
 

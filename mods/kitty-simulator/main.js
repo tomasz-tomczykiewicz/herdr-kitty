@@ -7,7 +7,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { exec, focused, layout, run, theme, home, checking, settings, openOverlay, closeOverlay, props, shared, setShared } from "herdr";
+import { exec, focused, layout, run, theme, home, checking, settings, openOverlay, closeOverlay, props, shared, setShared, pickFolder } from "herdr";
 import * as fs from "fs/promises";
 import { parseDevices, parseSessions, matchSession, pickSelected, runState, pubspecCandidates, runArgv,
   parseLaunch, schemeConfigs, pickConfig, fallbackFolders, reloadBlock, pidFilePath, execError } from "./sim.js";
@@ -18,6 +18,7 @@ const XCRUN = "Xcode command line tools not found (xcrun).";
 const GREEN = "#3fb950", AMBER = "#d29922", RED = "#f85149", GREY = "#8b949e";
 const PREDICATE = 'eventMessage BEGINSWITH "flutter:"';
 const CONFIG = "kitty.simConfig"; // the chosen run configuration's name; the popup sets it
+const FOLDER = "kitty.simFolder"; // a project folder picked in the popup ("Choose project folder…")
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -194,10 +195,15 @@ export default class Simulator extends View {
     let folder = cwd ? await firstWith(pubspecCandidates(cwd), "pubspec.yaml") : null;
     let configs = await launchConfigs(folder ?? cwd);
     if (!folder) {
+      // A picked folder may be the project or the workspace above it (where launch.json lives).
+      const chosen = shared(FOLDER) ?? null;
+      if (chosen && !configs.length) configs = await launchConfigs(chosen);
       const configCwd = pickConfig(configs, remembered())?.cwd ?? null;
-      folder = await firstWith(fallbackFolders({ configCwd, last: load("lastFolder"), sessions: Object.values(this.folders) }), "pubspec.yaml");
+      folder = await firstWith([chosen, ...fallbackFolders({ configCwd, last: load("lastFolder"), sessions: Object.values(this.folders) })].filter(Boolean), "pubspec.yaml");
       if (folder && !configs.length) configs = await launchConfigs(folder);
     }
+    // Remembered, so Run keeps working after focus moves to a non-Flutter terminal.
+    if (folder) save("lastFolder", folder);
     if (!configs.length) configs = schemeConfigs(folder ? await schemes(folder) : []);
     this.folder = folder;
     this.configs = configs;
@@ -323,8 +329,7 @@ export default class Simulator extends View {
 
   openConfigs() {
     const names = this.configs.map((c) => c.name);
-    if (!names.length) return;
-    openOverlay({ mod: "kitty-simulator", kind: "popup", width: 220, height: 10 + 30 * names.length,
+    openOverlay({ mod: "kitty-simulator", kind: "popup", width: 220, height: 10 + 30 * (names.length + 1) + (names.length ? 9 : 0),
       props: { configMenu: { names, selected: this.config()?.name ?? null } } });
   }
 
@@ -341,7 +346,19 @@ export default class Simulator extends View {
           closeOverlay(props().overlay);
         })
         .child(div().flex_1().min_w(0).truncate().when(name === selected, (el) => el.font_medium()).child(name))
-        .when(name === selected, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child("✓")))));
+        .when(name === selected, (el) => el.child(div().flex_none().text_size(11).text_color(t.muted).child("✓")))))
+      .when(names.length > 0, (el) => el.child(div().h(1).mx(8).my(4).flex_none().bg(t.border)))
+      .child(h_flex().id("cfg-folder").h(30).px(8).flex_none().rounded(7).items_center()
+        .text_color(t.foreground).cursor_pointer().hover((el) => el.bg(t.hover))
+        .on_click((_e, cx) => {
+          const overlay = props().overlay;
+          cx.spawn(async () => {
+            const picked = await pickFolder({ prompt: "Use" });
+            if (picked) setShared(FOLDER, picked);
+            closeOverlay(overlay);
+          });
+        })
+        .child("Choose project folder…"));
   }
 
   dropdown(t, config) {
@@ -528,6 +545,12 @@ export default class Simulator extends View {
       cx.spawn(async (cx) => this.tick(cx));
     }
     this.wasShown = isShown;
+    // A folder was just picked in the popup: look for the project now.
+    const chosen = shared(FOLDER) ?? null;
+    if (chosen !== this.chosenSeen) {
+      if (this.chosenSeen !== undefined && isShown) { this.devicesAt = 0; cx.spawn(async (cx) => this.tick(cx)); }
+      this.chosenSeen = chosen;
+    }
     const d = this.device();
     const note = this.note && this.note.pid == null ? this.note : null;
     const runCard = this.runCard(t, d);

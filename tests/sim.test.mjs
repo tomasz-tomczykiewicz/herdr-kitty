@@ -127,7 +127,7 @@ test("runState", () => {
   assert.equal(runState({ device: d, sessions: [s("A")], devices: [d], folder: "/r" }).show, false);
   assert.match(runState({ device: d, sessions: [s(null)], devices: [d], folder: "/r" }).warn, /may already/);
   const none = runState({ device: d, sessions: [], devices: [d], folder: null });
-  assert.equal(none.enabled, false); assert.equal(none.hint, "No Flutter project found: focus a terminal in one, or run it once.");
+  assert.equal(none.enabled, false); assert.equal(none.hint, "No Flutter project found: focus a terminal in one, or choose a folder in the menu.");
   assert.equal(runState({ device: null, sessions: [], devices: [], folder: "/r" }).show, false);
 });
 
