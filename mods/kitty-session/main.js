@@ -5,15 +5,12 @@
 // Data: ~/.claude/statusline-command.sh writes ~/.cache/kitty-herdr/sessions/<terminal>.json
 // on every refresh; the transcript it points at lists the PRs; `gh` gives their state.
 
-import { View, div, image, svg } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { focused, agents, shared, setShared, theme, exec, checking, layout, home, appHome } from "herdr";
 import * as fs from "fs/promises";
 import { createScanner, prStatus, ciProgress, ciLabel, THREADS_QUERY, unresolvedThreads } from "./prs.js";
-import { pace, FIVE_HOURS, WEEK } from "./pace.js";
-import { newSession, liveLimits } from "./limits.js";
-
-const LEVEL = { ok: "#3fb950", warn: "#d29922", over: "#f85149" };
+import { newSession } from "./limits.js";
 
 const HOME = home();
 const SESSIONS = `${HOME}/.cache/kitty-herdr/sessions`;
@@ -46,7 +43,6 @@ const STATE = { open: ["Open", "#3fb950"], draft: ["Draft", "#8b949e"], merged: 
 const CI = { pass: ["CI ✓", "#3fb950"], fail: ["CI ✗", "#f85149"], pending: ["CI …", "#d29922"] };
 const REVIEW = { approved: ["✔ approved", "#3fb950"], changes: ["✏️ changes", "#d29922"], required: ["👀 review", "#58a6ff"] };
 const AGENT = { working: ["working", "working"], blocked: ["needs you", "blocked"], done: ["done", "done"], idle: ["idle", "dim"] };
-const LEVEL_OF = (pct) => (pct >= 80 ? "over" : pct >= 50 ? "warn" : "ok");
 
 function ago(ms) {
   if (!Number.isFinite(ms)) return "";
@@ -55,11 +51,6 @@ function ago(ms) {
   if (m < 60) return `${m} min ago`;
   const h = Math.floor(m / 60);
   return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
-}
-
-function duration(ms) {
-  const m = Math.round((ms ?? 0) / 60000);
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
 export default class Session extends View {
@@ -192,27 +183,6 @@ export default class Session extends View {
     return div().px(2).text_size(10.5).font_semibold().text_color(t.dim).child(text.toUpperCase());
   }
 
-  // A ring gauge with the value in its middle.
-  // marker: 0..1 of the window already gone (where "on pace" is now), drawn as a tick.
-  ring(t, id, value, level, label, sub, hint, marker = null) {
-    const v = Math.max(0, Math.min(100, Math.round(value ?? 0)));
-    return v_flex().id(`ring-${id}`).flex_1().min_w(0).items_center().gap(4).when(Boolean(hint), (el) => el.tooltip(hint))
-      .child(div().relative().size(60).flex_none()
-        .child(image(`mods/kitty-session/rings/${level}-${v}.svg`).size(60))
-        .when(marker != null, (el) => el.child(div().absolute().inset_0()
-          .child(svg(`mods/kitty-session/rings/tick-${Math.round(Math.max(0, Math.min(1, marker)) * 100)}.svg`).size(60).text_color(t.foreground))))
-        .child(div().absolute().inset_0().flex().items_center().justify_center()
-          .text_size(14).font_semibold().text_color(LEVEL[level] ?? t.foreground).child(`${v}%`)))
-      .child(div().text_size(11.5).font_medium().child(label))
-      .child(div().text_size(10.5).text_color(t.dim).child(sub || "\u00a0"));
-  }
-
-  tile(t, big, small, color = null) {
-    return v_flex().flex_1().min_w(0).p(12).rounded(12).bg(t.raised).border_1().border_color(t.border).gap(2)
-      .child(div().truncate().text_size(17).font_semibold().text_color(color ?? t.foreground).child(big))
-      .child(div().truncate().text_size(11).text_color(t.dim).child(small));
-  }
-
   hero(t, info, name, s, address) {
     const i = s?.input ?? {};
     const effort = i.effort?.level ?? (typeof i.effort === "string" ? i.effort : null);
@@ -229,36 +199,9 @@ export default class Session extends View {
           .when(Boolean(st), (el) => el.child(this.pill(`● ${st[0]}`, t[st[1]] ?? "#8b949e")))));
   }
 
-  gauges(t, s) {
-    const i = s.input;
-    const ctx = i.context_window?.used_percentage ?? s.ctx_pct;
-    // 5 h and weekly: colored by pace (where the current rate ends up at the reset), not by level.
-    // A window past its reset counts as 0% (the last status line is from the old window).
-    const now = Date.now() / 1000;
-    const lim = liveLimits(s, now);
-    const five = lim.five?.used ?? null, week = lim.week?.used ?? null;
-    const p5 = pace(five ?? 0, lim.five?.resetsAt, FIVE_HOURS, now);
-    const pw = pace(week ?? 0, lim.week?.resetsAt, WEEK, now);
-    const after = (w) => (w?.expired ? "reset passed" : "");
-    const hint = (p) => (p.projected == null ? null
-      : `Dot: ${Math.round(p.elapsed * 100)}% of the window has passed, ${Math.round(p.elapsed * 100 + p.ahead)}% used. At this pace: ~${Math.round(p.projected)}% at reset`);
-    const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const resetDay = (epoch) => {
-      if (!Number.isFinite(epoch)) return "";
-      const d = new Date(epoch * 1000);
-      return `reset ${DAYS[d.getDay()]} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-    };
-    const tempo = (p) => (p.projected == null ? "" : `pace ~${Math.round(p.projected)}%`);
-    return this.card(t).child(h_flex().gap(6)
-      .when(ctx != null, (el) => el.child(this.ring(t, "ctx", ctx, LEVEL_OF(ctx), "Context", "", null)))
-      .when(five != null, (el) => el.child(this.ring(t, "5h", five, p5.level, "Usage 5h", after(lim.five) || (s.reset ? `reset ${s.reset}` : resetDay(lim.five?.resetsAt) || tempo(p5)), hint(p5), p5.elapsed)))
-      .when(week != null, (el) => el.child(this.ring(t, "week", week, pw.level, "Week", after(lim.week) || resetDay(lim.week?.resetsAt) || tempo(pw), hint(pw), pw.elapsed))));
-  }
-
   tiles(t, s) {
     const c = s.input.cost ?? {};
     const tiles = [];
-    if (c.total_cost_usd != null) tiles.push(this.tile(t, `$${c.total_cost_usd.toFixed(2)}`, `cost · ${duration(c.total_duration_ms)}`));
     if (c.total_lines_added != null) {
       tiles.push(v_flex().flex_1().min_w(0).p(12).rounded(12).bg(t.raised).border_1().border_color(t.border).gap(2)
         .child(h_flex().gap(8).text_size(17).font_semibold()
@@ -377,12 +320,9 @@ export default class Session extends View {
             .when(Boolean(unsupported), (el) => el.child(note(unsupported)))
             .when(!unsupported && this.missing, (el) => el.child(note("No session data yet. It shows up after Claude Code's first reply in this agent (status line).")))
             .when(!unsupported && !s && !this.missing, (el) => el.child(note("Loading…")))
-            .when(!unsupported && Boolean(s?.fresh), (el) => el
-              .child(this.gauges(t, s))
-              .child(note("New session. The 5h and weekly limits are shared by the account, so they come from the most recently active agent. The rest shows up after Claude Code's first reply.")))
+            .when(!unsupported && Boolean(s?.fresh), (el) => el.child(note("No session data yet. It shows up after Claude Code's first reply in this agent (status line).")))
             .when(!unsupported && Boolean(s) && !s.fresh, (el) => el
               .when(Boolean(this.recapCard(t)), (el) => el.child(this.recapCard(t)))
-              .child(this.gauges(t, s))
               .when(Boolean(tiles), (el) => el.child(tiles))
               .when(this.artifacts?.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
                 .child(this.heading(t, `Artifacts · ${this.artifacts.length}`))
