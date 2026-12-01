@@ -59,13 +59,46 @@ test("runItem acts on every agent of the target and on its tab", () => {
   ]);
 });
 
+const FLAGS = { groups: [{ id: "f1", name: "CV", color: "red" }, { id: "f2", name: "Billing", color: "blue" }], flags: {}, seen: {} };
+
+test("with the flags state: Flag items after a separator", () => {
+  assert.deepEqual(labels(menuItems(one, {}, {}, FLAGS)).slice(6), ["—", "Add to new group…", "Add to CV", "Add to Billing"]);
+});
+
+test("a flagged agent: other groups, Edit and Remove flag", () => {
+  const flagged = { ...FLAGS, flags: { t1: "f1" } };
+  assert.deepEqual(labels(menuItems(one, {}, {}, flagged)).slice(6), ["—", "Add to new group…", "Add to Billing", "Edit CV…", "Remove flag"]);
+});
+
+test("a tab-less row flags its terminal", () => {
+  const row = { agents: [], tab: "tb1", space: "sp1", terminal: "t7" };
+  assert.deepEqual(labels(menuItems(row, {}, {}, FLAGS)), ["Rename tab", "New tab", "Close tab", "—", "Add to new group…", "Add to CV", "Add to Billing"]);
+  const store = { "kitty.agentFlags": FLAGS };
+  const api = { run: () => {}, shared: (k) => store[k], setShared: (k, v) => { store[k] = v; }, focusedTerminal: () => null, now: () => 5 };
+  runItem("flag:f2", row, api);
+  assert.equal(store["kitty.agentFlags"].flags.t7, "f2");
+});
+
+test("runItem: flag, unflag, and the dialog for new and edit", () => {
+  const store = { "kitty.agentFlags": FLAGS };
+  const dialogs = [];
+  const api = { run: () => {}, shared: (k) => store[k], setShared: (k, v) => { store[k] = v; }, focusedTerminal: () => null, now: () => 5, openFlagDialog: (d) => dialogs.push(d) };
+  runItem("flag:f1", one, api);
+  assert.equal(store["kitty.agentFlags"].flags.t1, "f1");
+  runItem("flag-edit", one, api);
+  runItem("unflag", one, api);
+  assert.equal(store["kitty.agentFlags"].flags.t1, undefined);
+  runItem("flag-new", one, api);
+  assert.deepEqual(dialogs, [{ group: "f1", address: "t1" }, { group: null, address: "t1" }]);
+});
+
 test("menuHeight fits rows and separators", () => {
   assert.equal(menuHeight(menuItems(one, {})), 10 + 5 * 30 + 9);
 });
 
 // kitty-tabs can't import from another mod, so it keeps a copy: the same bytes.
-test("kitty-tabs carries an exact copy of menu.js and unread.js", () => {
-  for (const f of ["menu.js", "unread.js"]) {
+test("kitty-tabs carries an exact copy of menu.js, unread.js and flags.js", () => {
+  for (const f of ["menu.js", "unread.js", "flags.js"]) {
     assert.equal(readFileSync(`${MODS}/kitty-tabs/${f}`, "utf8"), readFileSync(`${MODS}/kitty-agents/${f}`, "utf8"), `kitty-tabs/${f} differs: copy it from kitty-agents`);
   }
 });

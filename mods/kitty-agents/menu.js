@@ -1,18 +1,23 @@
 // The right-click menu shared by the agents sidebar and the tab bar (kitty-tabs keeps an
-// exact copy of this file and unread.js: a mod cannot import from another; a test checks the
+// exact copy of this file, unread.js and flags.js: a mod cannot import from another; a test checks the
 // copies match), so both offer the same things. Add an item here, not in one of them.
 // Tab-only extras (tab groups) stay in kitty-tabs. Pure: tested with Node.
-// target: { agents: [{address, pinned, status, seq}], tab: tabId | null, space: spaceId | null }
+// target: { agents: [{address, pinned, status, seq}], tab: tabId | null, space: spaceId | null,
+//   terminal?: address of a tab-less row (a tab with no agent) }
 import { isUnread, markRead, markUnread, readDone, seenStatus } from "./unread.js";
+import { groupOf, flag, unflag } from "./flags.js";
 
 const UNREAD = "kitty.unread";
 const READ_DONE = "kitty.readDone";
+const FLAGS = "kitty.agentFlags";
+// What a flag goes on: the (first) agent, or a tab-less row's terminal.
+const flagAddress = (target) => target.agents[0]?.address ?? target.terminal ?? null;
 // Something new: marked unread, or finished and not looked at (nor marked read).
 const anyNew = (target, unread, seen) => target.agents.some((a) => isUnread(unread, a.address) || seenStatus(a, seen) === "done");
 const allPinned = (target) => target.agents.length > 0 && target.agents.every((a) => a.pinned);
 
-// → [{id, label} | {sep: true}]
-export function menuItems(target, unreadState, readDoneState) {
+// → [{id, label} | {sep: true}]. flagsState: given only by the agents sidebar, which offers flags.
+export function menuItems(target, unreadState, readDoneState, flagsState) {
   const agent = target.agents.length
     ? [
         { id: "unread", label: anyNew(target, unreadState, readDoneState) ? "Mark as read" : "Mark as unread" },
@@ -22,10 +27,20 @@ export function menuItems(target, unreadState, readDoneState) {
   const tab = target.tab
     ? [{ id: "rename", label: "Rename tab" }, { id: "new", label: "New tab" }, { id: "close", label: "Close tab" }]
     : [];
-  return agent.length && tab.length ? [...agent, { sep: true }, ...tab] : [...agent, ...tab];
+  const address = flagsState === undefined ? null : flagAddress(target);
+  const mine = address ? groupOf(flagsState, address) : null;
+  const groups = Array.isArray(flagsState?.groups) ? flagsState.groups : [];
+  const flags = address
+    ? [
+        { id: "flag-new", label: "Add to new group\u2026" },
+        ...groups.filter((g) => g && g.id !== mine?.id).map((g) => ({ id: `flag:${g.id}`, label: `Add to ${g.name}` })),
+        ...(mine ? [{ id: "flag-edit", label: `Edit ${mine.name}\u2026` }, { id: "unflag", label: "Remove flag" }] : []),
+      ]
+    : [];
+  return [agent, tab, flags].filter((part) => part.length).flatMap((part, i) => (i ? [{ sep: true }, ...part] : part));
 }
 
-// api: { run, shared, setShared, focusedTerminal(), now() }
+// api: { run, shared, setShared, focusedTerminal(), now(), openFlagDialog?({group, address}) }
 export function runItem(id, target, api) {
   if (id === "unread") {
     let state = api.shared(UNREAD);
@@ -43,6 +58,12 @@ export function runItem(id, target, api) {
   } else if (id === "rename") api.run("tab.rename", { id: target.tab });
   else if (id === "new") api.run("tab.new", { space: target.space });
   else if (id === "close") api.run("tab.close", { id: target.tab });
+  else if (id === "flag-new" || id === "flag-edit") {
+    const address = flagAddress(target);
+    const group = id === "flag-edit" ? groupOf(api.shared(FLAGS), address)?.id ?? null : null;
+    if (address) api.openFlagDialog?.({ group, address });
+  } else if (id === "unflag") api.setShared(FLAGS, unflag(api.shared(FLAGS), flagAddress(target)));
+  else if (id.startsWith("flag:")) api.setShared(FLAGS, flag(api.shared(FLAGS), flagAddress(target), id.slice(5)));
 }
 
 // Popup height: 30 per row, 9 per separator, 10 of padding.
