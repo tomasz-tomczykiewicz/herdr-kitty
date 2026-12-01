@@ -1,0 +1,218 @@
+<!doctype html>
+<!-- A mock of the kitty layout with made-up data, rendered to docs/preview/*.png by
+     docs/preview/render.sh. Not a screenshot: no real projects or conversations. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --chrome: #f0efec; --bg: #ffffff; --border: #e1dfdb; --fg: #1d1d1f; --muted: #5f5f63; --dim: #8e8e93;
+    --hover: #e7e6e2; --selected: #e2e1dd; --raised: #f6f5f3; --working: #c4860b; --done: #3b82f6;
+    --blocked: #e5534b; --accent: #2f6fde; --input: #cfcdc8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: var(--fg); background: #d9d7d2; }
+  .win { width: 1440px; height: 880px; display: flex; background: var(--chrome); overflow: hidden; position: relative; }
+  img.cat { image-rendering: pixelated; flex: none; }
+  /* sidebar */
+  .side { width: 268px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+  .brand { height: 46px; display: flex; align-items: center; padding: 0 14px 0 86px; gap: 8px; font-weight: 600; font-size: 14px; }
+  .lights { position: absolute; left: 16px; top: 16px; display: flex; gap: 8px; }
+  .lights i { width: 12px; height: 12px; border-radius: 6px; display: block; }
+  .label { font-size: 11.5px; font-weight: 500; color: var(--dim); padding: 14px 16px 6px; display: flex; justify-content: space-between; }
+  .space { margin: 0 8px; height: 30px; border-radius: 7px; display: flex; align-items: center; gap: 9px; padding: 0 8px; }
+  .space.on { background: var(--selected); }
+  .space b { width: 18px; height: 18px; border-radius: 5px; color: #fff; font-size: 10.5px; display: grid; place-items: center; }
+  .space .n { margin-left: auto; font-size: 11.5px; color: #2e9a4b; font-weight: 600; }
+  .agents { border-top: 1px solid var(--border); margin-top: 120px; flex: 1; }
+  .sec { font-size: 11px; font-weight: 500; padding: 12px 16px 4px; display: flex; gap: 6px; }
+  .row { margin: 0 8px; height: 44px; border-radius: 8px; display: flex; align-items: center; gap: 10px; padding: 0 8px; position: relative; }
+  .row.on { background: var(--selected); }
+  .row .t { flex: 1; min-width: 0; }
+  .row .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .meta { font-size: 11px; color: var(--dim); display: flex; gap: 5px; align-items: center; }
+  .chip { height: 15px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-weight: 500; color: #202124; display: inline-flex; align-items: center; }
+  .bar { position: absolute; left: 1px; width: 3px; border-radius: 2px; }
+  .ring { width: 7px; height: 7px; border-radius: 4px; border: 1.5px solid #a9a9ad; margin: 0 3px; flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 4px; margin: 0 3px; flex: none; }
+  .unread { width: 8px; height: 8px; border-radius: 4px; background: #3b82f6; flex: none; }
+  .spin { width: 11px; height: 11px; border-radius: 6px; border: 2px solid var(--working); border-right-color: transparent; flex: none; margin: 0 1px; }
+  .sub { margin: 0 8px; height: 26px; display: flex; align-items: center; padding-left: 39px; padding-right: 8px; font-size: 12.5px; color: var(--muted); position: relative; }
+  .sub .l { width: 9px; height: 17px; margin-top: -10px; margin-right: 6px; border-left: 1.5px solid var(--input); border-bottom: 1.5px solid var(--input); border-bottom-left-radius: 6px; flex: none; }
+  .sub .l.mid { border-bottom-left-radius: 6px; }
+  .sub .x { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub .tm { font-size: 11px; color: var(--dim); margin-left: 6px; }
+  .foot { padding: 10px 16px 14px; color: var(--muted); font-size: 12.5px; display: grid; gap: 10px; }
+  /* work */
+  .work { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .topbar { height: 42px; display: flex; align-items: center; gap: 3px; padding: 0 10px; border-bottom: 1px solid var(--border); }
+  .stats { flex: 1; display: flex; gap: 10px; align-items: center; padding: 0 6px; white-space: nowrap; }
+  .stat { display: flex; gap: 5px; align-items: baseline; }
+  .stat .k { font-size: 11.5px; color: var(--dim); }
+  .stat .v { font-size: 12.5px; font-weight: 600; }
+  .stat .s { font-size: 11px; color: var(--dim); }
+  .sep { color: var(--dim); opacity: .5; }
+  .pbtn { height: 26px; padding: 0 8px; border-radius: 6px; display: flex; gap: 5px; align-items: center; font-size: 12px; color: var(--muted); }
+  .pbtn.on { background: var(--selected); color: var(--fg); }
+  .pbtn svg { width: 14px; height: 14px; }
+  .body { flex: 1; display: flex; gap: 8px; padding: 8px; min-height: 0; }
+  .pane { flex: 1; background: var(--bg); border: 1.5px solid var(--accent); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; }
+  .phead { height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; font-size: 12.5px; border-bottom: 1px solid var(--border); }
+  .phead .p { color: var(--dim); }
+  .term { font: 12.5px/1.55 Menlo, monospace; padding: 14px 16px; color: #2b2b2b; white-space: pre-wrap; flex: 1; }
+  .term .u { background: #efeeec; display: block; margin: 6px -4px; padding: 0 4px; }
+  .term .g { color: #8a8a8a; }
+  .term .b { color: #2f6fde; }
+  .term .ok { color: #2e9a4b; }
+  .term .w { color: #c4860b; }
+  .panel { width: 368px; flex: none; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; }
+  .panel .h { height: 42px; display: flex; align-items: center; padding: 0 14px; border-bottom: 1px solid var(--border); font-weight: 600; justify-content: space-between; }
+  .panel .h span { font-weight: 400; font-size: 12px; color: var(--dim); }
+  .pb { padding: 12px; display: grid; gap: 12px; }
+  .hero { display: flex; gap: 12px; align-items: center; padding: 0 2px; }
+  .hero .pic { width: 52px; height: 52px; border-radius: 14px; background: var(--raised); border: 1px solid var(--border); display: grid; place-items: center; }
+  .pill { font-size: 11px; padding: 2px 7px; border-radius: 6px; display: inline-block; margin-right: 5px; }
+  .card { border: 1px solid var(--border); background: var(--raised); border-radius: 12px; padding: 12px 14px; }
+  .card .cap { font-size: 10.5px; color: var(--dim); display: flex; justify-content: space-between; letter-spacing: .02em; margin-bottom: 6px; }
+  .heading { font-size: 10.5px; font-weight: 600; color: var(--dim); letter-spacing: .03em; padding: 4px 2px 0; }
+  .pr .t { font-weight: 600; font-size: 12.5px; }
+  .pr .b { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 6px; }
+  .status { height: 28px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 18px; padding: 0 14px; font-size: 12px; color: var(--muted); }
+  /* menu */
+  .menu { position: absolute; width: 220px; background: #fff; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.14); padding: 5px; font-size: 12.8px; }
+  .menu div { height: 30px; display: flex; align-items: center; padding: 0 8px; border-radius: 7px; gap: 8px; }
+  .menu div.hv { background: var(--hover); }
+  .menu hr { border: 0; height: 1px; background: var(--border); margin: 4px; }
+  .menu i { width: 10px; height: 10px; border-radius: 5px; display: inline-block; }
+</style>
+</head>
+<body>
+<div class="win" id="win">
+  <div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>
+  <div class="side">
+    <div class="brand">Herdr</div>
+    <div class="label"><span>Spaces</span><span>+</span></div>
+    <div class="space on"><b style="background:#2a9d8f">W</b>webapp<span class="n">↑4</span></div>
+    <div class="space"><b style="background:#e07a3f">A</b>api</div>
+    <div class="space"><b style="background:#4f7df3">D</b>docs</div>
+
+    <div class="agents">
+      <div class="label" style="padding-top:14px"><span>Agents</span><span>◷</span></div>
+      <div class="sec" style="color:var(--blocked)">Needs you <span style="color:var(--dim)">1</span></div>
+      <div class="row">
+        <img class="cat" src="../../mods/kitty-agents/cats/siamese.svg" width="22" height="22">
+        <div class="t"><div>Migrate payments to v3</div><div class="meta">api · ⌘2 · 2m</div></div>
+        <span class="badge" style="background:#e5534b26;color:#e5534b;font-size:10.5px;font-weight:600">Needs you</span>
+      </div>
+      <div class="sec" style="color:var(--done)">Done <span style="color:var(--dim)">1</span></div>
+      <div class="row">
+        <img class="cat" src="../../mods/kitty-agents/cats/ginger-bow.svg" width="22" height="22">
+        <div class="t"><div style="font-weight:600">Release notes 2.4</div><div class="meta"><span class="chip" style="background:#fdd663">Release 2.4</span>docs · ⌘5 · &lt;1m</div></div>
+        <span class="unread"></span><span class="dot" style="background:var(--done)"></span>
+        <span class="bar" style="top:10px;bottom:10px;background:#fdd663"></span>
+      </div>
+      <div class="sec" style="color:var(--working)">Working <span style="color:var(--dim)">2</span></div>
+      <div style="position:relative">
+        <span class="bar" style="top:10px;bottom:5px;background:#fdd663"></span>
+        <div class="row on">
+          <img class="cat" src="../../mods/kitty-agents/cats/british-hat.svg" width="22" height="22">
+          <div class="t"><div>Add dark mode toggle</div><div class="meta"><span class="chip" style="background:#fdd663">Release 2.4</span>webapp · ⌘1 · 4m</div></div>
+          <span style="color:var(--dim);font-size:11px">⌄</span><span class="spin"></span>
+        </div>
+        <div class="sub"><span class="l"></span><img class="cat" src="../../mods/kitty-agents/cats/ginger.svg" width="14" height="14" style="margin-right:8px"><span class="x">Explore theme tokens</span><span class="spin" style="width:10px;height:10px"></span></div>
+        <div class="sub"><span class="l"></span><span style="color:var(--done);width:11px;margin-right:7px;font-size:11px">✓</span><span class="x">Review the toggle</span><span class="tm">1m</span></div>
+      </div>
+      <div class="row">
+        <img class="cat" src="../../mods/kitty-agents/cats/tuxedo.svg" width="22" height="22" onerror="this.src='../../mods/kitty-agents/cats/black.svg'">
+        <div class="t"><div>Fix flaky login test</div><div class="meta">webapp · ⌘3 · 7m</div></div>
+        <span class="spin"></span>
+      </div>
+      <div class="sec" style="color:var(--dim)">Idle <span>3</span></div>
+      <div class="row">
+        <img class="cat" src="../../mods/kitty-agents/cats/russianblue.svg" width="22" height="22">
+        <div class="t"><div style="color:var(--muted)">Search API pagination</div><div class="meta"><span class="chip" style="background:#9aa0a6">later</span>api · ⌘4 · 1h</div></div>
+        <span class="ring"></span>
+        <span class="bar" style="top:10px;bottom:10px;background:#9aa0a6"></span>
+      </div>
+      <div class="row">
+        <img class="cat" src="../../mods/kitty-agents/cats/persian-bow.svg" width="22" height="22">
+        <div class="t"><div style="color:var(--muted)">Onboarding copy</div><div class="meta">docs · ⌘6 · 3h</div></div>
+        <span class="ring"></span>
+      </div>
+      <div class="row">
+        <span style="width:22px;display:grid;place-items:center;color:var(--muted);font:600 12px Menlo">&gt;_</span>
+        <div class="t"><div style="color:var(--muted)">npm run dev</div><div class="meta">webapp · t9</div></div>
+      </div>
+    </div>
+    <div class="foot"><span>⚙ Settings</span><span>+ Add machine</span></div>
+  </div>
+
+  <div class="work">
+    <div class="topbar">
+      <div class="stats">
+        <span class="stat"><span class="k">Context</span><span class="v" style="color:#3fb950">34%</span></span><span class="sep">·</span>
+        <span class="stat"><span class="k">5h</span><span class="v" style="color:#d29922">41%</span><span class="s">reset Tue 18:00</span></span><span class="sep">·</span>
+        <span class="stat"><span class="k">Week</span><span class="v" style="color:#3fb950">62%</span><span class="s">reset Fri 09:00</span></span><span class="sep">·</span>
+        <span class="stat"><span class="k">Cost</span><span class="v">$4.18</span></span>
+      </div>
+      <span class="pbtn" style="font-size:16px">+</span>
+      <span class="pbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>Files</span>
+      <span class="pbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v3a6 6 0 0 0 6 6h3"/></svg>Changes</span>
+      <span class="pbtn on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6"/></svg>Session</span>
+      <span class="pbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>Apple Simulator</span>
+    </div>
+    <div class="body">
+      <div class="pane">
+        <div class="phead"><span style="color:#d97757">✳</span>Claude Code <span class="p">~/code/webapp</span></div>
+        <div class="term"><span class="u">› add a dark mode toggle to the settings page, remember the choice</span>
+• I'll add a <span class="b">ThemeToggle</span> to <span class="b">settings/Appearance.tsx</span> and keep the choice in
+  <span class="b">localStorage</span>, falling back to the system setting.
+
+<span class="g">  Read 4 files, ran 2 shell commands</span>
+
+• Two sub-agents are on it: one maps the colors to theme tokens, one reviews the toggle.
+
+<span class="g">  Edited src/settings/Appearance.tsx  </span><span class="ok">+48</span> <span style="color:#e5534b">-3</span>
+<span class="g">  Edited src/theme/tokens.ts  </span><span class="ok">+22</span>
+
+• Tests: <span class="ok">31 passed</span>. Opened PR <span class="b">#128</span>.
+
+<span class="w">✶ Brewing… (1m 12s · ↓ 3.4k tokens)</span>
+</div>
+      </div>
+      <div class="panel">
+        <div class="h">Session<span>webapp</span></div>
+        <div class="pb">
+          <div class="hero">
+            <div class="pic"><img class="cat" src="../../mods/kitty-agents/cats/british-hat.svg" width="36" height="36"></div>
+            <div><div style="font-size:15px;font-weight:600;margin-bottom:6px">Add dark mode toggle</div>
+              <span class="pill" style="background:#2f6fde1f;color:#2f6fde">Opus</span><span class="pill" style="background:#8b949e22;color:#6e7681">high</span><span class="pill" style="background:#c4860b1f;color:#c4860b">● working</span></div>
+          </div>
+          <div class="card"><div class="cap"><span>WHERE WE LEFT OFF</span><span>2 min ago</span></div>
+            <div style="font-size:12.5px">Adding a dark mode toggle to Settings → Appearance. The choice is saved locally and follows the system until changed. PR #128 is open; waiting for CI.</div></div>
+          <div class="card" style="padding:12px"><div style="font-size:17px;font-weight:600"><span style="color:#3fb950">+70</span> <span style="color:#f85149">−3</span></div><div style="font-size:11px;color:var(--dim)">lines changed</div></div>
+          <div class="heading">PULL REQUESTS · 1</div>
+          <div class="card pr"><div class="t"><span style="color:var(--dim);font-weight:400">#128</span> feat: dark mode toggle in settings</div>
+            <div class="b"><span class="badge" style="background:#3fb95022;color:#2e9a4b">Open</span><span class="badge" style="background:#d2992222;color:#b07d10">CI … 5/7</span><span class="badge" style="background:#3fb95022;color:#2e9a4b">✔ approved</span><span style="margin-left:auto;font-size:11px;color:var(--dim)">acme/webapp</span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="status"><span>▭ This computer</span><span>⑂ main</span><span>● 6 agents</span><span style="margin-left:auto;color:var(--dim)">⌘⇧P commands</span></div>
+  </div>
+
+  <div class="menu" id="menu" style="left:196px;top:600px;display:none">
+    <div>Mark as unread</div><div>Pin to the top</div><hr>
+    <div>Rename tab</div><div>New tab</div><div>Close tab</div><hr>
+    <div>Add to new group…</div><div class="hv"><i style="background:#fdd663"></i>Add to Release 2.4</div><div><i style="background:#9aa0a6"></i>Add to later</div>
+  </div>
+</div>
+<script>
+  // ?menu: the right-click menu open on "Fix flaky login test", cropped to the sidebar.
+  if (location.search.includes("menu")) {
+    document.getElementById("menu").style.display = "block";
+    document.getElementById("win").style.marginTop = "-300px"; // the Agents list, in a 460x580 window
+  }
+</script>
+</body>
+</html>
