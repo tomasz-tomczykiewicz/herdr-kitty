@@ -78,6 +78,8 @@ export function deleteGroup(state, groupId) {
 // Records when flagged terminals were last live (at most once an hour) and drops flags whose
 // terminal has been gone for 7 days. Returns the same object when nothing changed.
 export function pruneFlags(state, liveAddresses, now) {
+  // Nothing live (right after a start, before the terminals are known): nothing to go on.
+  if (!liveAddresses?.length) return state;
   const s = norm(state);
   const live = new Set(liveAddresses);
   // A state not already in shape gets written back in shape.

@@ -72,3 +72,14 @@ test("nothing known: all null", () => {
   assert.deepEqual(barStats(null, NOW), { ctx: null, five: null, week: null, cost: null });
   assert.deepEqual(barStats({}, NOW), { ctx: null, five: null, week: null, cost: null });
 });
+
+const { pickTarget } = await import(`${MODS}/kitty-bar/target.js`);
+const LIST = [{ address: "t1" }, { address: "t2" }];
+
+test("pickTarget: the focused agent, else the last one, else none (account limits)", () => {
+  assert.equal(pickTarget({ focusedAgent: "t2", focusedTerminal: "t2", list: LIST, last: "t1" }), "t2");
+  assert.equal(pickTarget({ focusedAgent: null, focusedTerminal: "t1", list: LIST, last: null }), "t1");
+  assert.equal(pickTarget({ focusedAgent: null, focusedTerminal: "t9", list: LIST, last: "t1" }), "t1", "a plain terminal keeps the last agent");
+  assert.equal(pickTarget({ focusedAgent: null, focusedTerminal: "t9", list: LIST, last: null }), null, "no agent focused yet: none, not a random agent");
+  assert.equal(pickTarget({ focusedAgent: null, focusedTerminal: "t9", list: LIST, last: "gone" }), null, "the last one closed: none");
+});

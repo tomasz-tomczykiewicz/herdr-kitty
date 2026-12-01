@@ -64,7 +64,7 @@ test("pruneFlags keeps live and recently seen flags, drops ones unseen for 7 day
   let s = F.flag(F.flag(F.newGroup(null, "CV", 1000).state, "t1", "f1000"), "t2", "f1000");
   s = { ...s, seen: { t1: 0, t2: 0 } };
   const now = 8 * DAY;
-  const kept = F.pruneFlags({ ...s, seen: { t1: now - 6 * DAY, t2: now - 8 * DAY } }, [], now);
+  const kept = F.pruneFlags({ ...s, seen: { t1: now - 6 * DAY, t2: now - 8 * DAY } }, ["t9"], now);
   assert.ok(F.groupOf(kept, "t1"));
   assert.equal(F.groupOf(kept, "t2"), null);
   assert.equal(kept.groups.length, 1, "groups stay");
@@ -99,4 +99,10 @@ test("migrate: one flag group per tab group, members flagged", () => {
 
 test("kitty-tabs carries an exact copy of flags.js", () => {
   assert.equal(readFileSync(`${MODS}/kitty-tabs/flags.js`, "utf8"), readFileSync(`${MODS}/kitty-agents/flags.js`, "utf8"));
+});
+
+test("pruneFlags with nothing live (right after a start) changes nothing", () => {
+  const { state } = withCV();
+  const old = { ...state, seen: { t1: 0 } };
+  assert.equal(F.pruneFlags(old, [], 30 * DAY), old);
 });

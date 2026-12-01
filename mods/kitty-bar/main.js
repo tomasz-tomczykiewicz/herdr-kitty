@@ -8,6 +8,7 @@ import { agents, focused, run, openOverlay, theme, window, shared, layout, setti
 import * as fs from "fs/promises";
 import { newSession } from "./limits.js";
 import { barStats } from "./stats.js";
+import { pickTarget } from "./target.js";
 
 const SESSIONS = `${home()}/.cache/kitty-herdr/sessions`;
 const LEVEL = { ok: "#3fb950", warn: "#d29922", over: "#f85149" };
@@ -33,14 +34,10 @@ export default class Bar extends View {
     cx.timer.every(5000, (cx) => this.load(cx));
   }
 
-  // The focused agent, else the last one focused, else the focused row in the list; null: none.
+  // See target.js: the focused agent, else the last one; null: account limits only.
   target() {
     const f = focused();
-    const list = agents();
-    const isAgent = (t) => Boolean(t) && list.some((a) => a.address === t);
-    const t = isAgent(f?.agent) ? f.agent : isAgent(f?.terminal) ? f.terminal : null;
-    if (t) this.terminal = t;
-    if (!isAgent(this.terminal)) this.terminal = list.find((a) => a.focused)?.address ?? list[0]?.address ?? null;
+    this.terminal = pickTarget({ focusedAgent: f?.agent, focusedTerminal: f?.terminal, list: agents(), last: this.terminal });
     return this.terminal;
   }
 
@@ -66,11 +63,12 @@ export default class Bar extends View {
         const other = await this.freshest();
         s = other ? newSession(other, Date.now() / 1000) : null;
       }
-      if (t !== this.loadedFor) return;
-      this.session = s;
+      if (t === this.loadedFor) this.session = s;
     } finally {
       this.loading = false;
-      if (t === this.loadedFor) cx.notify();
+      // The focus moved while reading: read for the new one now, not at the next tick.
+      if (t !== this.loadedFor) cx.spawn(async (cx) => this.load(cx));
+      else cx.notify();
     }
   }
 

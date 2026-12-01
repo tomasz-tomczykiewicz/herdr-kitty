@@ -113,20 +113,8 @@ export default class Agents extends View {
       return;
     }
     this.folded = new Set();
-    // Tab groups become flags once (see flags.js); after that the two never sync.
-    if (!checking() && !localStorage.getItem("flagsMigrated")) cx.spawn(async () => {
-      const cur = shared(FLAGS);
-      if (!(cur?.groups?.length)) {
-        const all = panes(), leads = leadPanes(all), list = agents();
-        const membersOf = (_space, tab) => {
-          const here = list.filter((a) => a.tab === tab).map((a) => a.address);
-          return here.length ? here : [leads.get(tab)?.terminal].filter(Boolean);
-        };
-        const next = migrate(shared("kitty.tabGroups"), membersOf, Date.now());
-        if (next.groups.length) setShared(FLAGS, next);
-      }
-      localStorage.setItem("flagsMigrated", "1");
-    });
+    // Tab groups become flags once (see flags.js), at the first render that knows the panes.
+    this.toMigrate = !checking() && !localStorage.getItem("flagsMigrated");
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
@@ -354,6 +342,11 @@ export default class Agents extends View {
 
   // What a right-click on an agent (or a sub-agent) acts on: it, and the tab it's in.
   menuTarget(address) {
+    // "tab:<id>": a tab whose only pane is a mod (no terminal): its tab items only.
+    if (address.startsWith("tab:")) {
+      const tab = address.slice(4);
+      return { agents: [], tab, space: spaces().find((s) => s.tabs.some((x) => x.id === tab))?.id ?? null };
+    }
     const a = agents().find((x) => x.address === address);
     const k = a ? null : terminals().find((x) => x.address === address);
     const pane = panes().find((p) => p.terminal === address);
@@ -546,6 +539,24 @@ export default class Agents extends View {
     this.track(list, now);
     // Flags (flags.js): forget ones whose terminal is gone for a week. The write recomputes
     // from the state at that moment, so it never undoes a change made in between.
+    // After the migration the two never sync. Not before the panes are known (right after a
+    // start they're empty, and every tab would look memberless).
+    if (this.toMigrate && panes().length) {
+      this.toMigrate = false;
+      cx.spawn(async () => {
+        const cur = shared(FLAGS);
+        if (!(cur?.groups?.length)) {
+          const leads = leadPanes(panes()), now = agents();
+          const membersOf = (_space, tab) => {
+            const here = now.filter((a) => a.tab === tab).map((a) => a.address);
+            return here.length ? here : [leads.get(tab)?.terminal].filter(Boolean);
+          };
+          const next = migrate(shared("kitty.tabGroups"), membersOf, Date.now());
+          if (next.groups.length) setShared(FLAGS, next);
+        }
+        localStorage.setItem("flagsMigrated", "1");
+      });
+    }
     const flagState = shared(FLAGS);
     const live = [...list.map((a) => a.address), ...all.map((k) => k.address)];
     this.flags = flagState ? pruneFlags(flagState, live, now) : {};
@@ -618,28 +629,30 @@ export default class Agents extends View {
     // agent's own title, never an automatic tab number unless two rows would
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
-    const leads = leadPanes(panes());
+    const allPanes = panes();
+    const leads = leadPanes(allPanes);
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     // Tabs without an agent (a shell, a `flutter run`): a row each, so every tab can be reached
     // with the tab bar gone. Not in the narrow rail, and not settled (put away) tabs.
     const agentTabs = new Set(raw.map((a) => a.tab));
     const loose = collapsed ? [] : spaces().flatMap((sp) => sp.tabs
-      .filter((tb) => !tb.settled && !agentTabs.has(tb.id) && leads.has(tb.id))
-      .map((tb) => ({ loose: true, tab: tb, space: sp.id, space_name: sp.name, lead: leads.get(tb.id) })));
+      .map((tb) => ({ tb, lead: leads.get(tb.id) ?? allPanes.find((p) => p.tab === tb.id) })) // a mod-only tab: its first pane
+      .filter(({ tb, lead }) => !tb.settled && !agentTabs.has(tb.id) && lead)
+      .map(({ tb, lead }) => ({ loose: true, tab: tb, space: sp.id, space_name: sp.name, lead })));
     const looseRow = (x) => {
       const l = x.lead;
-      const fg = groupOf(this.flags, l.terminal);
+      const fg = l.terminal ? groupOf(this.flags, l.terminal) : null;
       const name = title(x.tab, l);
-      const label = /^\d+$/.test(name) ? (l.program?.name || "Terminal") : name;
+      const label = /^\d+$/.test(name) ? (l.program?.name || l.mod || "Terminal") : name;
       const on = focused()?.tab === x.tab.id;
-      const meta = [byPriority ? x.space_name : null, l.terminal].filter(Boolean).join(" · ");
+      const meta = [byPriority ? x.space_name : null, l.terminal ?? l.mod].filter(Boolean).join(" · ");
       const icon = l.program?.icon
         ? (l.program.tint ? svg(l.program.icon).size(16).text_color(t.muted) : image(l.program.icon).size(16))
         : svg("mods/workspace-chrome/terminal.svg").size(16).text_color(t.muted);
       return h_flex().id(`loose-${x.tab.id}`).relative().px(8).h(44).flex_none().rounded(8).items_center().gap(10)
         .when(on, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(() => run("pane.focus", { pane: l.pane }))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(l.terminal); })
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(l.terminal ?? `tab:${x.tab.id}`); })
         .when(Boolean(fg), (el) => el.child(flagBar(fg)))
         .child(div().size(22).flex_none().flex().items_center().justify_center().child(icon))
         .child(v_flex().flex_1().min_w(0).gap(1)
