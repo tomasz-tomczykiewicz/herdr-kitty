@@ -537,6 +537,12 @@ export default class Agents extends View {
       .hover((s) => s.bg(t.hover))
       .on_click(() => (this.listed.has(k.address) || panes().some((p) => p.terminal === k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(k.address); })
+      // Middle click closes a sub-agent that has its own pane; a pane-less helper is left alone.
+      .on_mouse_down("middle", (_e, cx) => {
+        cx.stop_propagation();
+        const pane = panes().find((p) => p.terminal === k.address);
+        if (pane) run("pane.close", { pane: pane.pane });
+      })
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
@@ -723,6 +729,7 @@ export default class Agents extends View {
       return h_flex().id(`loose-${x.tab.id}`).relative().px(8).h(44).flex_none().rounded(8).items_center().gap(10)
         .when(on, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(() => run("pane.focus", { pane: l.pane }))
+        .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: x.tab.id }); })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(l.terminal ?? `tab:${x.tab.id}`); })
         .when(Boolean(fg), (el) => el.child(flagBar(fg)))
         .child(div().size(22).flex_none().flex().items_center().justify_center().child(icon))
@@ -762,6 +769,7 @@ export default class Agents extends View {
           .when(a.focused, (el) => el.bg(t.selected))
           .hover((s) => s.bg(t.hover))
           .on_click(() => run("pane.focus", { pane: a.pane }))
+          .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: a.pane }); })
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)))
           .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
       }
@@ -811,6 +819,8 @@ export default class Agents extends View {
           cx.notify();
         })
         .on_click(() => run("pane.focus", { pane: a.pane }))
+        // Middle click closes the agent (its pane; the tab goes with its last pane), like a tab.
+        .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: a.pane }); })
         .on_mouse_down("right", (_e, cx) => {
           cx.stop_propagation();
           this.openAgentMenu(a.address);

@@ -35,7 +35,7 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 - The app's `flutter:` log lines, with a filter and line wrapping.
 
 ### Everything else
-- **Shortcuts.** `Cmd+1…9` jumps to an agent, `Cmd+Shift+T` reopens a closed Claude Code session, and a middle click closes a tab.
+- **Shortcuts.** `Cmd+1…9` jumps to an agent, `Cmd+Shift+T` reopens a closed Claude Code session, and a middle click closes an agent (its pane) or a plain tab in the Agents list.
 - **Notifications.** Toasts show the task name and the agent's cat. macOS notifications, with the Herdr icon, appear when Herdr is in the background.
 
 ## Install
