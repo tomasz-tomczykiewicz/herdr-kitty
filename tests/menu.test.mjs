@@ -92,13 +92,29 @@ test("runItem: flag, unflag, and the dialog for new and edit", () => {
   assert.deepEqual(dialogs, [{ group: "f1", address: "t1" }, { group: null, address: "t1" }]);
 });
 
+test("with the parents state: Move under…, and Move out once moved", () => {
+  assert.deepEqual(labels(menuItems(one, {}, {}, FLAGS, {})).slice(-2), ["—", "Move under…"]);
+  assert.deepEqual(labels(menuItems(one, {}, {}, FLAGS, { t1: "t5" })).slice(-3), ["—", "Move under…", "Move out"]);
+  assert.ok(!labels(menuItems(one, {}, {}, FLAGS)).includes("Move under…"), "not without the parents state");
+});
+
+test("runItem: Move under opens the picker, Move out releases", () => {
+  const store = { "kitty.parents": { t1: "t5" } };
+  const picks = [];
+  const api = { run: () => {}, shared: (k) => store[k], setShared: (k, v) => { store[k] = v; }, focusedTerminal: () => null, now: () => 5, openParentPicker: (d) => picks.push(d) };
+  runItem("move", one, api);
+  assert.deepEqual(picks, [{ address: "t1" }]);
+  runItem("moveout", one, api);
+  assert.deepEqual(store["kitty.parents"], {});
+});
+
 test("menuHeight fits rows and separators", () => {
   assert.equal(menuHeight(menuItems(one, {})), 10 + 5 * 30 + 9);
 });
 
 // kitty-tabs can't import from another mod, so it keeps a copy: the same bytes.
-test("kitty-tabs carries an exact copy of menu.js, unread.js and flags.js", () => {
-  for (const f of ["menu.js", "unread.js", "flags.js"]) {
+test("kitty-tabs carries exact copies of menu.js, unread.js, flags.js and parents.js", () => {
+  for (const f of ["menu.js", "unread.js", "flags.js", "parents.js"]) {
     assert.equal(readFileSync(`${MODS}/kitty-tabs/${f}`, "utf8"), readFileSync(`${MODS}/kitty-agents/${f}`, "utf8"), `kitty-tabs/${f} differs: copy it from kitty-agents`);
   }
 });
