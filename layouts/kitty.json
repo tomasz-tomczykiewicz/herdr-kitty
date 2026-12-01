@@ -79,7 +79,7 @@
           "id": "tabs",
           "type": "block",
           "content": {
-            "mod": "kitty-tabs"
+            "mod": "kitty-bar"
           },
           "size": {
             "px": 42

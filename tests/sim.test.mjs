@@ -224,16 +224,17 @@ test("fallbackFolders: config cwd, last Run, running sessions; no blanks or repe
 
 test("wiring: top-bar button and layout entry for the Apple Simulator panel", () => {
   const app = `${homedir()}/.config/herdr-app`;
-  const tabs = readFileSync(`${app}/mods/kitty-tabs/main.js`, "utf8");
-  assert.ok(tabs.includes('panelButton("simulator", "Apple Simulator"'), "kitty-tabs has no Apple Simulator button");
+  const bar = readFileSync(`${app}/mods/kitty-bar/main.js`, "utf8");
+  assert.ok(bar.includes('panelButton("simulator", "Apple Simulator"'), "kitty-bar has no Apple Simulator button");
   const mod = JSON.parse(readFileSync(`${app}/mods/kitty-simulator/mod.json`, "utf8"));
   assert.equal(mod.title, "Apple Simulator");
-  const enabled = /const enabled = \[([^\n]*)\];/.exec(tabs);
-  assert.ok(enabled && enabled[1].includes('"simulator"'), "kitty-tabs `enabled` lacks \"simulator\"");
+  const enabled = /const enabled = \[([^\n]*)\];/.exec(bar);
+  assert.ok(enabled && enabled[1].includes('"simulator"'), "kitty-bar `enabled` lacks \"simulator\"");
   const find = (n, id) => n?.id === id ? n : (n?.children ?? []).map((c) => find(c, id)).find(Boolean) ?? null;
   const layout = JSON.parse(readFileSync(`${app}/layouts/kitty.json`, "utf8"));
   const body = find(layout, "panel-body");
   assert.ok(body, "layout has no panel-body");
   const child = body.children.find((c) => c.id === "simulator");
   assert.equal(child?.content?.mod, "kitty-simulator");
+  assert.equal(find(layout, "tabs")?.content?.mod, "kitty-bar", "the top bar block should hold kitty-bar");
 });
