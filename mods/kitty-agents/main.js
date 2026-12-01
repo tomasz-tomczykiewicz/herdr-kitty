@@ -10,9 +10,11 @@ import { gone, pushClosed, takeReopen } from "./reopen.js";
 import { assignSlots, addressOf } from "./slots.js";
 import { badgeText } from "./badge.js";
 import { COLORS, hexOf, groupOf, newGroup, flag, renameGroup, recolorGroup, deleteGroup, pruneFlags, migrate } from "./flags.js";
+import { parentOf, adopt, effectiveParents, pruneParents } from "./parents.js";
 
 const UNREAD = "#3b82f6";
 const FLAGS = "kitty.agentFlags";
+const PARENTS = "kitty.parents";
 import * as fs from "fs/promises";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, exec, checking, nextCommand, notify, setBadge, home } from "herdr";
 
@@ -98,6 +100,10 @@ function icon(p, size, color) {
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu || props()?.agentMenu) return;
+    if (props()?.parentPicker) {
+      try { this.cats = JSON.parse(localStorage.getItem("cats") ?? "{}"); } catch { this.cats = {}; }
+      return;
+    }
     if (props()?.flagDialog) {
       // The group dialog: a new group for an address, or editing one (name, color, delete).
       const d = props().flagDialog;
@@ -358,7 +364,7 @@ export default class Agents extends View {
   }
 
   openAgentMenu(address) {
-    const items = menuItems(this.menuTarget(address), shared("kitty.unread"), shared("kitty.readDone"), shared(FLAGS) ?? {});
+    const items = menuItems(this.menuTarget(address), shared("kitty.unread"), shared("kitty.readDone"), shared(FLAGS) ?? {}, shared(PARENTS) ?? {});
     openOverlay({ mod: "kitty-agents", kind: "popup", width: 220, height: menuHeight(items), props: { agentMenu: address } });
   }
 
@@ -368,14 +374,52 @@ export default class Agents extends View {
     const api = {
       run, shared, setShared, focusedTerminal: () => focused()?.terminal ?? null, now: () => Date.now(),
       openFlagDialog: (d) => openOverlay({ mod: "kitty-agents", kind: "dialog", width: 340, height: d.group ? 214 : 196, props: { flagDialog: d } }),
+      openParentPicker: (d) => {
+        const n = Math.max(1, Math.min(12, this.pickable(d.address).length));
+        openOverlay({ mod: "kitty-agents", kind: "popup", width: 280, height: 10 + 26 + 34 * n, props: { parentPicker: d } });
+      },
     };
     return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
-      .children(menuItems(target, shared("kitty.unread"), shared("kitty.readDone"), shared(FLAGS) ?? {}).map((item, i) => item.sep
+      .children(menuItems(target, shared("kitty.unread"), shared("kitty.readDone"), shared(FLAGS) ?? {}, shared(PARENTS) ?? {}).map((item, i) => item.sep
         ? div().h(1).my(4).mx(4).flex_none().bg(t.border)
         : h_flex().id(`am-${item.id}`).h(30).px(8).flex_none().rounded(7).items_center().text_color(t.foreground)
           .hover((el) => el.bg(t.hover)).cursor_pointer()
           .on_click(() => { runItem(item.id, target, api); closeOverlay(props().overlay); })
           .child(div().flex_1().min_w(0).truncate().child(item.label))));
+  }
+
+  // "Move under…" candidates for `address`: the other agents, minus its own descendants.
+  // → [{ address, label }]
+  pickable(address) {
+    const eff = effectiveParents(shared(PARENTS), terminals());
+    const under = (a) => { for (let p = eff.get(a), n = 0; p && n < 50; p = eff.get(p), n++) if (p === address) return true; return false; };
+    const tabs = new Map(spaces().flatMap((s) => s.tabs).map((tb) => [tb.id, tb]));
+    const leads = leadPanes(panes());
+    return agents().filter((a) => a.address !== address && !under(a.address)).map((a) => {
+      const tb = tabs.get(a.tab);
+      const name = tb ? title(tb, leads.get(a.tab)) : a.title || "";
+      return { address: a.address, label: !name || /^\d+$/.test(name) ? a.program?.name || a.address : name, space: a.space_name };
+    });
+  }
+
+  // The "Move under…" list: click an agent to put `address` under it.
+  parentPicker(t) {
+    const { address } = props().parentPicker;
+    const list = this.pickable(address);
+    const eff = (a) => effectiveParents(shared(PARENTS), terminals()).get(a) ?? null;
+    return v_flex().id("parent-picker").size_full().p(5).bg(t.popover).text_size(12.8)
+      .child(div().px(8).pt(4).pb(6).h(26).text_size(11).text_color(t.dim).child("Move under"))
+      .child(v_flex().id("pp-list").flex_1().min_h(0).overflow_y_scroll()
+        .when(!list.length, (el) => el.child(div().px(8).py(6).text_color(t.dim).child("No other agents.")))
+        .children(list.map((c) => {
+          const v = variantOf(this.cats, c.address);
+          return h_flex().id(`pp-${c.address}`).h(34).px(8).gap(9).flex_none().rounded(7).items_center()
+            .hover((el) => el.bg(t.hover)).cursor_pointer()
+            .on_click(() => { setShared(PARENTS, adopt(shared(PARENTS), address, c.address, eff)); closeOverlay(props().overlay); })
+            .child(v ? image(catPath(v)).w(18).h(18).flex_none() : div().w(18).flex_none())
+            .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(c.label))
+            .child(div().flex_none().text_size(11).text_color(t.dim).child(c.space ?? ""));
+        })));
   }
 
   saveFlag() {
@@ -449,7 +493,8 @@ export default class Agents extends View {
 
   // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
   tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
+    // The parent shown: one set by hand ("Move under…", parents.js) or Herdr's.
+    const kids = all.filter((k) => (this.parentMap ? this.parentMap.get(k.address) : k.parent) === addr && k.state === "live");
     return kids.flatMap((k, i) => {
       const last = i === kids.length - 1;
       return [
@@ -457,6 +502,16 @@ export default class Agents extends View {
         ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
       ];
     });
+  }
+
+  // A sub-agent's name; one moved here by hand reads as its own row did (its tab's title).
+  kidLabel(k) {
+    const plain = k.name || k.template || k.program?.name || k.address;
+    if (!parentOf(shared(PARENTS), k.address)) return plain;
+    const pane = panes().find((p) => p.terminal === k.address);
+    const tb = pane ? spaces().flatMap((s) => s.tabs).find((x) => x.id === pane.tab) : null;
+    const name = tb ? title(tb, pane) : null;
+    return name && !/^\d+$/.test(name) ? name : plain;
   }
 
   subRow(t, s, shown, compact) {
@@ -480,13 +535,13 @@ export default class Agents extends View {
       .text_size(12.5)
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
-      .on_click(() => (this.listed.has(k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
+      .on_click(() => (this.listed.has(k.address) || panes().some((p) => p.terminal === k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(k.address); })
       .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().truncate().text_color(on || un ? t.foreground : t.muted).when(un, (el) => el.font_semibold()).child(k.name || k.template || k.program?.name || k.address))
+      .child(div().flex_1().truncate().text_color(on || un ? t.foreground : t.muted).when(un, (el) => el.font_semibold()).child(this.kidLabel(k)))
       .when(Boolean(fg), (el) => el.child(div().flex_none().max_w(90).truncate().h(15).px(5).mr(6).rounded(4).bg(hexOf(fg.color))
         .text_size(10.5).font_medium().text_color("#202124").flex().items_center().child(fg.name)))
       .when(un, (el) => el.child(div().size(8).mr(6).rounded(4).flex_none().bg(UNREAD)))
@@ -509,6 +564,7 @@ export default class Agents extends View {
     if (props()?.sortMenu) return this.sortMenu(t);
     if (props()?.agentMenu) return this.agentMenu(t, props().agentMenu);
     if (props()?.flagDialog) return this.flagDialog(t);
+    if (props()?.parentPicker) return this.parentPicker(t);
     const collapsed = narrow();
     const sort = sortOf();
     // A finished agent marked read (menu.js) reads as idle everywhere here, badge included.
@@ -519,6 +575,15 @@ export default class Agents extends View {
     let list = raw.map((a) => (seenStatus(a, keep) === a.status ? a : { ...a, status: "idle" }));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
+    // Parents set by hand (parents.js): shown while both live; gone ones are dropped (the write
+    // recomputes from the state at that moment).
+    const parentState = shared(PARENTS);
+    this.parentMap = effectiveParents(parentState, all);
+    const liveTerms = all.filter((k) => k.state === "live").map((k) => k.address);
+    if (parentState && pruneParents(parentState, liveTerms) !== parentState) cx.spawn(async () => {
+      const cur = shared(PARENTS), next = pruneParents(cur, liveTerms);
+      if (next !== cur) setShared(PARENTS, next);
+    });
     this.migratePins(all);
     this.syncCats(list, all);
     // Numbers 1–9 for Cmd+1…9 (see slots.js).
@@ -643,7 +708,7 @@ export default class Agents extends View {
     const agentTabs = new Set(raw.map((a) => a.tab));
     const loose = collapsed ? [] : spaces().flatMap((sp) => sp.tabs
       .map((tb) => ({ tb, lead: leads.get(tb.id) ?? allPanes.find((p) => p.tab === tb.id) })) // a mod-only tab: its first pane
-      .filter(({ tb, lead }) => !tb.settled && !agentTabs.has(tb.id) && lead)
+      .filter(({ tb, lead }) => !tb.settled && !agentTabs.has(tb.id) && lead && !nested.has(lead.terminal))
       .map(({ tb, lead }) => ({ loose: true, tab: tb, space: sp.id, space_name: sp.name, lead })));
     const looseRow = (x) => {
       const l = x.lead;
