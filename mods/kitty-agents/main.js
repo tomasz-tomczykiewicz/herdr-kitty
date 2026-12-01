@@ -1,7 +1,7 @@
 // Agents in grouped or priority views; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { assign, catPath, variantOf } from "./cats.js";
 import { LIST_SCRIPT, parseSubagents, lastText, treeRows } from "./subagents.js";
 import { menuItems, runItem, menuHeight } from "./menu.js";
@@ -9,8 +9,10 @@ import { settle, isUnread, seenStatus, pruneReadDone } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
 import { assignSlots, addressOf } from "./slots.js";
 import { badgeText } from "./badge.js";
+import { COLORS, hexOf, groupOf, newGroup, flag, renameGroup, recolorGroup, deleteGroup, pruneFlags, migrate } from "./flags.js";
 
 const UNREAD = "#3b82f6";
+const FLAGS = "kitty.agentFlags";
 import * as fs from "fs/promises";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, exec, checking, nextCommand, notify, setBadge, home } from "herdr";
 
@@ -96,7 +98,35 @@ function icon(p, size, color) {
 export default class Agents extends View {
   init(_props, cx) {
     if (props()?.sortMenu || props()?.agentMenu) return;
+    if (props()?.flagDialog) {
+      // The group dialog: a new group for an address, or editing one (name, color, delete).
+      const d = props().flagDialog;
+      const g = d.group ? (shared(FLAGS)?.groups ?? []).find((x) => x?.id === d.group) ?? null : null;
+      const current = g?.name ?? "";
+      this.color = g?.color ?? null;
+      this.input = InputState.new({ placeholder: "Group name", value: current });
+      if (current) this.input.set_selected_range({ start: 0, end: current.length });
+      this.input.on("submit", () => this.saveFlag());
+      this.input.focus();
+      cx.timer.after(300, () => this.input.focus());
+      this.handle = cx.focus_handle();
+      return;
+    }
     this.folded = new Set();
+    // Tab groups become flags once (see flags.js); after that the two never sync.
+    if (!checking() && !localStorage.getItem("flagsMigrated")) cx.spawn(async () => {
+      const cur = shared(FLAGS);
+      if (!(cur?.groups?.length)) {
+        const all = panes(), leads = leadPanes(all), list = agents();
+        const membersOf = (_space, tab) => {
+          const here = list.filter((a) => a.tab === tab).map((a) => a.address);
+          return here.length ? here : [leads.get(tab)?.terminal].filter(Boolean);
+        };
+        const next = migrate(shared("kitty.tabGroups"), membersOf, Date.now());
+        if (next.groups.length) setShared(FLAGS, next);
+      }
+      localStorage.setItem("flagsMigrated", "1");
+    });
     // Each agent's last state and when it changed (ms), kept across restarts.
     try { this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}"); } catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
@@ -329,25 +359,69 @@ export default class Agents extends View {
     const pane = panes().find((p) => p.terminal === address);
     const tab = a?.tab ?? pane?.tab ?? null;
     const space = a?.space ?? (tab ? spaces().find((s) => s.tabs.some((x) => x.id === tab))?.id : null) ?? null;
+    // A plain terminal (a tab without an agent): only its tab and its flag.
+    if (!a && !k?.parent) return { agents: [], tab, space, terminal: address };
     return { agents: [{ address, pinned: a ? a.pinned : Boolean(k?.labels?.["herdr.pinned"]), status: a?.status ?? null, seq: a?.seq ?? null }], tab, space };
   }
 
   openAgentMenu(address) {
-    const items = menuItems(this.menuTarget(address), shared("kitty.unread"), shared("kitty.readDone"));
+    const items = menuItems(this.menuTarget(address), shared("kitty.unread"), shared("kitty.readDone"), shared(FLAGS) ?? {});
     openOverlay({ mod: "kitty-agents", kind: "popup", width: 220, height: menuHeight(items), props: { agentMenu: address } });
   }
 
-  // Right-click menu on an agent row: the menu the tab bar shows too (menu.js).
+  // Right-click menu on an agent row: the menu the tab bar shows too (menu.js), plus flags.
   agentMenu(t, address) {
     const target = this.menuTarget(address);
-    const api = { run, shared, setShared, focusedTerminal: () => focused()?.terminal ?? null, now: () => Date.now() };
+    const api = {
+      run, shared, setShared, focusedTerminal: () => focused()?.terminal ?? null, now: () => Date.now(),
+      openFlagDialog: (d) => openOverlay({ mod: "kitty-agents", kind: "dialog", width: 340, height: d.group ? 214 : 196, props: { flagDialog: d } }),
+    };
     return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
-      .children(menuItems(target, shared("kitty.unread"), shared("kitty.readDone")).map((item, i) => item.sep
+      .children(menuItems(target, shared("kitty.unread"), shared("kitty.readDone"), shared(FLAGS) ?? {}).map((item, i) => item.sep
         ? div().h(1).my(4).mx(4).flex_none().bg(t.border)
         : h_flex().id(`am-${item.id}`).h(30).px(8).flex_none().rounded(7).items_center().text_color(t.foreground)
           .hover((el) => el.bg(t.hover)).cursor_pointer()
           .on_click(() => { runItem(item.id, target, api); closeOverlay(props().overlay); })
           .child(div().flex_1().min_w(0).truncate().child(item.label))));
+  }
+
+  saveFlag() {
+    const d = props().flagDialog;
+    let state = shared(FLAGS);
+    let id = d.group;
+    if (id) state = renameGroup(state, id, this.input.value());
+    else ({ state, groupId: id } = newGroup(state, this.input.value(), Date.now()));
+    if (this.color) state = recolorGroup(state, id, this.color);
+    if (!d.group) state = flag(state, d.address, id);
+    setShared(FLAGS, state);
+    closeOverlay(props().overlay);
+  }
+
+  // The group dialog (menu.js "Add to new group…" / "Edit <group>…"): name, color, delete.
+  flagDialog(t) {
+    const d = props().flagDialog;
+    const g = d.group ? groupOf({ ...(shared(FLAGS) ?? {}), flags: { x: d.group } }, "x") : null;
+    const picked = this.color ?? g?.color ?? null;
+    const button = (id, text, kind, action) => h_flex().id(id).h(30).px(14).items_center().rounded(8)
+      .border_1().border_color(kind === "primary" ? t.solid : t.input).bg(kind === "primary" ? t.solid : t.raised)
+      .text_color(kind === "primary" ? t.solid_foreground : kind === "danger" ? "#f85149" : t.foreground)
+      .text_size(12.5).font_medium().cursor_pointer().hover((s) => s.opacity(0.88)).on_click(action).child(text);
+    return v_flex().id("flag-dialog").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
+      .w_full().p(16).gap(12).bg(t.popover).text_color(t.foreground)
+      .child(div().text_size(14).font_semibold().child(d.group ? "Edit group" : "New group"))
+      .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent ?? t.input).bg(t.background).text_size(12.8).text_color(t.foreground))
+      .child(h_flex().gap(8).children(COLORS.map((c) => div().id(`fc-${c.id}`).size(20).rounded(10).flex_none().bg(c.hex).cursor_pointer()
+        .border_2().border_color(c.id === picked ? t.foreground : c.hex)
+        .on_click((_e, cx) => { this.color = c.id; cx.notify(); }))))
+      .child(h_flex().gap(8)
+        .when(Boolean(d.group), (el) => el.child(button("fd-delete", "Delete group", "danger", () => {
+          setShared(FLAGS, deleteGroup(shared(FLAGS), d.group));
+          closeOverlay(props().overlay);
+        })))
+        .child(div().flex_1())
+        .child(button("fd-cancel", "Cancel", null, () => closeOverlay(props().overlay)))
+        .child(button("fd-save", d.group ? "Save" : "Add", "primary", () => this.saveFlag())));
   }
 
   sortMenu(t) {
@@ -398,8 +472,11 @@ export default class Agents extends View {
     const pic = this.cat(k.address, 14, st === "working");
     const on = k.address === shown;
     const un = isUnread(this.unread, k.address);
+    const fg = groupOf(this.flags, k.address);
     return h_flex()
       .id(`sub-${k.address}`)
+      .relative()
+      .when(Boolean(fg), (el) => el.child(div().absolute().left(1).top(5).bottom(5).w(3).rounded(2).bg(hexOf(fg.color))))
       .pl(39)
       .pr(8)
       .rounded(8)
@@ -417,6 +494,8 @@ export default class Agents extends View {
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on || un ? t.foreground : t.muted).when(un, (el) => el.font_semibold()).child(k.name || k.template || k.program?.name || k.address))
+      .when(Boolean(fg), (el) => el.child(div().flex_none().max_w(90).truncate().h(15).px(5).mr(6).rounded(4).bg(hexOf(fg.color))
+        .text_size(10.5).font_medium().text_color("#202124").flex().items_center().child(fg.name)))
       .when(un, (el) => el.child(div().size(8).mr(6).rounded(4).flex_none().bg(UNREAD)))
       .child(this.status(t, { status: st }, compact));
   }
@@ -436,6 +515,7 @@ export default class Agents extends View {
     const t = theme();
     if (props()?.sortMenu) return this.sortMenu(t);
     if (props()?.agentMenu) return this.agentMenu(t, props().agentMenu);
+    if (props()?.flagDialog) return this.flagDialog(t);
     const collapsed = narrow();
     const sort = sortOf();
     // A finished agent marked read (menu.js) reads as idle everywhere here, badge included.
@@ -464,6 +544,22 @@ export default class Agents extends View {
     const shown = focused()?.agent;
     const now = Date.now();
     this.track(list, now);
+    // Flags (flags.js): forget ones whose terminal is gone for a week. The write recomputes
+    // from the state at that moment, so it never undoes a change made in between.
+    const flagState = shared(FLAGS);
+    const live = [...list.map((a) => a.address), ...all.map((k) => k.address)];
+    this.flags = flagState ? pruneFlags(flagState, live, now) : {};
+    if (flagState && this.flags !== flagState) cx.spawn(async () => {
+      const cur = shared(FLAGS), next = pruneFlags(cur, live, Date.now());
+      if (next !== cur) setShared(FLAGS, next);
+    });
+    // A flagged row: a bar in the group's color on its left edge, the group's name as a chip.
+    const flagBar = (g) => div().absolute().left(1).top(10).bottom(10).w(3).rounded(2).bg(hexOf(g.color));
+    const flagChip = (g) => div().flex_none().max_w(110).truncate().h(15).px(5).rounded(4).bg(hexOf(g.color))
+      .text_size(10.5).font_medium().text_color("#202124").flex().items_center().child(g.name);
+    const metaLine = (g, meta) => h_flex().min_w(0).gap(5).items_center().text_size(11).text_color(t.dim)
+      .when(Boolean(g), (el) => el.child(flagChip(g)))
+      .child(div().min_w(0).truncate().child(meta));
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
@@ -482,6 +578,7 @@ export default class Agents extends View {
     setAgentOrder(list.map((a) => a.address));
 
     const withKids = (a, i) => {
+      if (a.loose) return [looseRow(a)];
       const subs = collapsed ? [] : this.tree(all, a.address);
       const r = row(a, i, subs);
       if (this.folded.has(a.address)) return [r];
@@ -523,6 +620,32 @@ export default class Agents extends View {
     // Read the pane snapshot once: every host read copies the whole list into JS.
     const leads = leadPanes(panes());
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+    // Tabs without an agent (a shell, a `flutter run`): a row each, so every tab can be reached
+    // with the tab bar gone. Not in the narrow rail, and not settled (put away) tabs.
+    const agentTabs = new Set(raw.map((a) => a.tab));
+    const loose = collapsed ? [] : spaces().flatMap((sp) => sp.tabs
+      .filter((tb) => !tb.settled && !agentTabs.has(tb.id) && leads.has(tb.id))
+      .map((tb) => ({ loose: true, tab: tb, space: sp.id, space_name: sp.name, lead: leads.get(tb.id) })));
+    const looseRow = (x) => {
+      const l = x.lead;
+      const fg = groupOf(this.flags, l.terminal);
+      const name = title(x.tab, l);
+      const label = /^\d+$/.test(name) ? (l.program?.name || "Terminal") : name;
+      const on = focused()?.tab === x.tab.id;
+      const meta = [byPriority ? x.space_name : null, l.terminal].filter(Boolean).join(" · ");
+      const icon = l.program?.icon
+        ? (l.program.tint ? svg(l.program.icon).size(16).text_color(t.muted) : image(l.program.icon).size(16))
+        : svg("mods/workspace-chrome/terminal.svg").size(16).text_color(t.muted);
+      return h_flex().id(`loose-${x.tab.id}`).relative().px(8).h(44).flex_none().rounded(8).items_center().gap(10)
+        .when(on, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click(() => run("pane.focus", { pane: l.pane }))
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(l.terminal); })
+        .when(Boolean(fg), (el) => el.child(flagBar(fg)))
+        .child(div().size(22).flex_none().flex().items_center().justify_center().child(icon))
+        .child(v_flex().flex_1().min_w(0).gap(1)
+          .child(div().truncate().text_color(on ? t.foreground : t.muted).child(label))
+          .child(metaLine(fg, meta)));
+    };
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
@@ -584,8 +707,10 @@ export default class Agents extends View {
       const un = isUnread(this.unread, a.address);
       const slot = this.slots?.[a.address];
       const meta = [full ? a.space_name : null, slot ? `⌘${slot}` : a.address, when ? duration(now - when) : null].filter(Boolean).join(" \u00b7 ");
+      const fg = groupOf(this.flags, a.address);
       return h_flex()
         .id(`ag-${a.address}`)
+        .relative()
         .px(8)
         .h(44)
         .flex_none()
@@ -611,9 +736,10 @@ export default class Agents extends View {
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
           })).child(pic)))
+        .when(Boolean(fg), (el) => el.child(flagBar(fg)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(idle && !un ? t.muted : t.foreground).when(un, (el) => el.font_semibold()).child(task))
-          .child(div().truncate().text_size(11).text_color(t.dim).child(meta)))
+          .child(metaLine(fg, meta)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(un, (el) => el.child(div().size(8).rounded(4).flex_none().bg(UNREAD)))
@@ -628,6 +754,13 @@ export default class Agents extends View {
       const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
       else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+    }
+    // Tab-less rows go last in their space's group, or in Idle when sorted by priority.
+    for (const x of loose) {
+      const id = byPriority ? `sec-${RANK.idle}` : `sp-${x.space}`;
+      let g = groups.find((g) => g.id === id);
+      if (!g) groups.push(g = { id, label: byPriority ? SECTION[RANK.idle] : x.space_name || "", status: byPriority ? SECTION_STATUS[RANK.idle] : null, members: [] });
+      g.members.push(x);
     }
 
     // A group's header; it folds the group. Folded, it says how many and the most urgent state.
