@@ -591,12 +591,18 @@ export default class Agents extends View {
     const withKids = (a, i) => {
       if (a.loose) return [looseRow(a)];
       const subs = collapsed ? [] : this.tree(all, a.address);
-      const r = row(a, i, subs);
-      if (this.folded.has(a.address)) return [r];
-      if (collapsed) return [r];
-      return [r, ...treeRows(a.address, subs, this.claudeSubs).map((x) => x.kind === "kid"
+      if (this.folded.has(a.address) || collapsed) return [row(a, i, subs)];
+      const kids = treeRows(a.address, subs, this.claudeSubs).map((x) => x.kind === "kid"
         ? this.subRow(t, x.s, shown, byPriority)
-        : this.claudeSubRow(t, x.sub, x.last, Date.now(), x.lead))];
+        : this.claudeSubRow(t, x.sub, x.last, Date.now(), x.lead));
+      const fg = kids.length ? groupOf(this.flags, a.address) : null;
+      if (!fg) return [row(a, i, subs), ...kids];
+      // A flagged agent with sub-agents: one bar along it and all of them (a sub-agent
+      // flagged on its own draws its bar over this one).
+      return [v_flex().flex_none().relative()
+        .child(div().absolute().left(1).top(10).bottom(5).w(3).rounded(2).bg(hexOf(fg.color)))
+        .child(row(a, i, subs, false))
+        .children(kids)];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
@@ -674,7 +680,8 @@ export default class Agents extends View {
     this.publish(list, label, cx);
     this.noteClosed(list, label, cx);
 
-    const row = (a, i, subs = []) => {
+    // ownBar: false when withKids draws the flag bar along the agent and its sub-agents.
+    const row = (a, i, subs = [], ownBar = true) => {
       const pic = this.cat(a.address, 22, a.status === "working");
       const more = detail.get(a.address);
       if (collapsed) {
@@ -749,7 +756,7 @@ export default class Agents extends View {
             this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
             cx.notify();
           })).child(pic)))
-        .when(Boolean(fg), (el) => el.child(flagBar(fg)))
+        .when(Boolean(fg) && ownBar, (el) => el.child(flagBar(fg)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(idle && !un ? t.muted : t.foreground).when(un, (el) => el.font_semibold()).child(task))
           .child(metaLine(fg, meta)))
