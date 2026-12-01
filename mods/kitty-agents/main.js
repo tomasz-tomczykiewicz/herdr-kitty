@@ -670,10 +670,11 @@ export default class Agents extends View {
       if (!fg) return [row(a, i, subs), ...kids];
       // A flagged agent with sub-agents: one bar along it and all of them (a sub-agent
       // flagged on its own draws its bar over this one).
+      // The bar last, so a highlighted (focused or hovered) row's background doesn't cover it.
       return [v_flex().flex_none().relative()
-        .child(div().absolute().left(1).top(10).bottom(5).w(3).rounded(2).bg(hexOf(fg.color)))
         .child(row(a, i, subs, false))
-        .children(kids)];
+        .children(kids)
+        .child(div().absolute().left(1).top(10).bottom(5).w(3).rounded(2).bg(hexOf(fg.color)))];
     };
 
     // The fold chevron; folded, the count too, colored by the most urgent one.
