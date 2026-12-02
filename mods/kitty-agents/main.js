@@ -514,6 +514,13 @@ export default class Agents extends View {
     return name && !/^\d+$/.test(name) ? name : plain;
   }
 
+  // A group's name as a chip: cut with … past `max` px, the whole name on hover.
+  flagChip(g, id, max) {
+    return div().id(`chip-${id}`).flex_none().max_w(max).min_w(0).h(15).px(5).rounded(4).bg(hexOf(g.color))
+      .text_size(10.5).font_medium().text_color("#202124").flex().items_center().tooltip(g.name)
+      .child(div().min_w(0).truncate().child(g.name));
+  }
+
   subRow(t, s, shown, compact) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
@@ -548,8 +555,7 @@ export default class Agents extends View {
         .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on || un ? t.foreground : t.muted).when(un, (el) => el.font_semibold()).child(this.kidLabel(k)))
-      .when(Boolean(fg), (el) => el.child(div().flex_none().max_w(90).truncate().h(15).px(5).mr(6).rounded(4).bg(hexOf(fg.color))
-        .text_size(10.5).font_medium().text_color("#202124").flex().items_center().child(fg.name)))
+      .when(Boolean(fg), (el) => el.child(this.flagChip(fg, `sub-${k.address}`, 90).mr(6)))
       .when(un, (el) => el.child(div().size(8).mr(6).rounded(4).flex_none().bg(UNREAD)))
       .child(this.status(t, { status: st }, compact));
   }
@@ -637,10 +643,8 @@ export default class Agents extends View {
     });
     // A flagged row: a bar in the group's color on its left edge, the group's name as a chip.
     const flagBar = (g) => div().absolute().left(1).top(10).bottom(10).w(3).rounded(2).bg(hexOf(g.color));
-    const flagChip = (g) => div().flex_none().max_w(110).truncate().h(15).px(5).rounded(4).bg(hexOf(g.color))
-      .text_size(10.5).font_medium().text_color("#202124").flex().items_center().child(g.name);
-    const metaLine = (g, meta) => h_flex().min_w(0).gap(5).items_center().text_size(11).text_color(t.dim)
-      .when(Boolean(g), (el) => el.child(flagChip(g)))
+    const metaLine = (g, meta, id) => h_flex().min_w(0).gap(5).items_center().text_size(11).text_color(t.dim)
+      .when(Boolean(g), (el) => el.child(this.flagChip(g, id, 110)))
       .child(div().min_w(0).truncate().child(meta));
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
@@ -736,7 +740,7 @@ export default class Agents extends View {
         .child(div().size(22).flex_none().flex().items_center().justify_center().child(icon))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(on ? t.foreground : t.muted).child(label))
-          .child(metaLine(fg, meta)));
+          .child(metaLine(fg, meta, `loose-${x.tab.id}`)));
     };
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
@@ -835,7 +839,7 @@ export default class Agents extends View {
         .when(Boolean(fg) && ownBar, (el) => el.child(flagBar(fg)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(idle && !un ? t.muted : t.foreground).when(un, (el) => el.font_semibold()).child(task))
-          .child(metaLine(fg, meta)))
+          .child(metaLine(fg, meta, `ag-${a.address}`)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(un, (el) => el.child(div().size(8).rounded(4).flex_none().bg(UNREAD)))
