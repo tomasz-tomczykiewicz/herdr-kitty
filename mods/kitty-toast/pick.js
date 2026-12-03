@@ -1,5 +1,6 @@
 // Which agent a notification is about, and what the toast says. Pure: tested with Node.
-// `agents` is what kitty-agents publishes: address → { label, space, tab, pane, status, cat }.
+// `agents` is what kitty-agents publishes: address → { label, space, where, tab, pane, status, cat }
+// (where: the folder it runs in now).
 
 const NEEDS = /\bneeds?\b|\bwaiting\b|\binput\b/i;
 const FINISHED = /\bfinished\b|\bdone\b/i;
@@ -27,7 +28,9 @@ export function pick(p, agents) {
   const t = p.title ?? "";
   const waiting = NEEDS.test(t) || (!FINISHED.test(t) && a.status === "blocked");
   const name = a.label || t.replace(/\s+(finished|needs you|is done)\b.*$/i, "").trim() || t;
-  return { title: name, subtitle: `${a.space} · ${waiting ? "🙋 waiting" : "✅ done"}`, cat: a.cat ?? null, address };
+  // Under the task: the folder it runs in (when known), then its state.
+  const subtitle = [a.where, waiting ? "🙋 waiting" : "✅ done"].filter(Boolean).join(" · ");
+  return { title: name, subtitle, cat: a.cat ?? null, address };
 }
 
 const q = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;

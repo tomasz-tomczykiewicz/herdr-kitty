@@ -39,7 +39,7 @@ export default class Toast extends View {
     const p = props() ?? {};
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
     const command = login ? `hc machine login ${login[1]}` : null;
-    // About an agent: its task first, then space and state, with its kitten.
+    // About an agent: its task first, then its folder and state, with its kitten.
     const about = login ? null : pick(p, shared("kitty.agents"));
     const icon = about?.cat ?? p.icon; // kitty-agents shares the kitten's image path
     const text = (value) => p.fitHeight

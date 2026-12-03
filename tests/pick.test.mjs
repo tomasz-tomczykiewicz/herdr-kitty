@@ -5,15 +5,15 @@ import { homedir } from "node:os";
 const { pick, focusCommand } = await import(`${homedir()}/.config/herdr-app/mods/kitty-toast/pick.js`);
 
 const agents = {
-  t3: { label: "Customizacja herdr", space: "herdr", tab: "1", pane: "p1", status: "done", cat: "mainecoon" },
-  t5: { label: "Review trzech PR", space: "repos", tab: "1", pane: "p2", status: "blocked", cat: "british" },
+  t3: { label: "Customizacja herdr", space: "herdr", where: "webapp", tab: "1", pane: "p1", status: "done", cat: "mainecoon" },
+  t5: { label: "Review trzech PR", space: "repos", where: "api", tab: "1", pane: "p2", status: "blocked", cat: "british" },
   t7: { label: "Onboarding flow", space: "acme", tab: "1", pane: "p3", status: "idle", cat: "persian" },
   t8: { label: "Release notes", space: "acme", tab: "1", pane: "p4", status: "idle", cat: "siamese" },
 };
 
 test("po action.args.terminal", () => {
   const r = pick({ title: "Claude Code finished", body: "herdr / 1", action: { name: "pane.focus", args: { terminal: "t3" } } }, agents);
-  assert.deepEqual(r, { title: "Customizacja herdr", subtitle: "herdr · ✅ done", cat: "mainecoon", address: "t3" });
+  assert.deepEqual(r, { title: "Customizacja herdr", subtitle: "webapp · ✅ done", cat: "mainecoon", address: "t3" });
 });
 
 test("po action.args.pane", () => {
@@ -22,8 +22,8 @@ test("po action.args.pane", () => {
 });
 
 test("czeka na Ciebie: status blocked albo tytuł o potrzebie", () => {
-  assert.equal(pick({ title: "Claude Code needs you", body: "repos / 1" }, agents).subtitle, "repos · 🙋 waiting");
-  assert.equal(pick({ title: "Claude Code needs you", body: "", action: { args: { terminal: "t7" } } }, agents).subtitle, "acme · 🙋 waiting");
+  assert.equal(pick({ title: "Claude Code needs you", body: "repos / 1" }, agents).subtitle, "api · 🙋 waiting");
+  assert.equal(pick({ title: "Claude Code needs you", body: "", action: { args: { terminal: "t7" } } }, agents).subtitle, "🙋 waiting");
 });
 
 test("fallback po body space / tab", () => {
@@ -42,7 +42,7 @@ test("nie-agentowe powiadomienie → null", () => {
 
 test("brak nazwy zadania → nazwa z tytułu powiadomienia", () => {
   const r = pick({ title: "Codex finished", body: "x / 2", action: { args: { terminal: "t9" } } }, { t9: { label: null, space: "x", tab: "2", status: "done", cat: null } });
-  assert.deepEqual(r, { title: "Codex", subtitle: "x · ✅ done", cat: null, address: "t9" });
+  assert.deepEqual(r, { title: "Codex", subtitle: "✅ done", cat: null, address: "t9" });
 });
 
 test("adres przy dopasowaniu po pane i po body", () => {

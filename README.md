@@ -10,7 +10,7 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 
 ### Agents list (left)
 - **Kittens.** Each agent gets its own cat (16 breeds plus a bow or a hat), and the cat hops while the agent works.
-- **Two-line rows.** The first line is the task. The second is the folder the agent runs in now (whole path and git branch on hover), a `⌘` slot and the time since the last change. Rows are grouped by space or by priority: *Needs you*, *Done*, *Working*, *Idle*.
+- **Two-line rows.** The first line is the task. The second is the folder the agent runs in now (whole path and git branch on hover), a `⌘` slot and the time since the last change. Rows are grouped by priority: *Needs you*, *Done*, *Working*, *Idle*.
 - **Sub-agents.** Claude Code sub-agents are nested under their agent, with a ✓ when they finish.
 - **Flags.** Right click → *Add to new group…*. A flagged agent gets a colored bar on its left and the group's name as a chip, and the bar runs along all its sub-agents. Groups can be renamed, recolored and deleted.
 - **Mark as unread.** The row and its tab get a blue dot until you look at the agent.
@@ -36,7 +36,7 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 
 ### Everything else
 - **Shortcuts.** `Cmd+1…9` jumps to an agent, `Cmd+Shift+T` reopens a closed Claude Code session, and a middle click closes an agent (its pane) or a plain tab in the Agents list.
-- **Notifications.** Toasts show the task name and the agent's cat. macOS notifications, with the Herdr icon, appear when Herdr is in the background.
+- **Notifications.** Toasts show the task name, the folder it runs in and the agent's cat. macOS notifications, with the Herdr icon, appear when Herdr is in the background.
 
 ## Install
 

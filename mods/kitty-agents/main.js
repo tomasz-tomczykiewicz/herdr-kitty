@@ -1,4 +1,4 @@
-// Agents in grouped or priority views; parents take their most urgent sub-agent's place.
+// Agents in priority sections; parents take their most urgent sub-agent's place.
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
@@ -76,11 +76,6 @@ const kidStatus = (k, listed) => {
   const s = k.status;
   return s === "error" ? "blocked" : s === "done" ? "idle" : s;
 };
-const SORTS = [
-  { id: "priority", label: "Priority", icon: "clock" },
-  { id: "grouped", label: "Grouped by space", icon: "layers" },
-];
-const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[0];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 
@@ -100,7 +95,7 @@ function icon(p, size, color) {
 
 export default class Agents extends View {
   init(_props, cx) {
-    if (props()?.sortMenu || props()?.agentMenu) return;
+    if (props()?.agentMenu) return;
     if (props()?.parentPicker) {
       try { this.cats = JSON.parse(localStorage.getItem("cats") ?? "{}"); } catch { this.cats = {}; }
       return;
@@ -315,12 +310,12 @@ export default class Agents extends View {
       .when(Boolean(time), (el) => el.child(div().flex_none().ml(6).text_size(11).text_color(t.dim).child(time)));
   }
 
-  // What kitty-toast needs to name an agent: its task, space, state and kitten.
-  publish(list, label, cx) {
+  // What kitty-toast needs to name an agent: its task, space, folder (whereOf), state and kitten.
+  publish(list, label, whereOf, cx) {
     const out = {};
     for (const a of list) {
       const l = label(a);
-      out[a.address] = { label: l && !/^\d+$/.test(l) ? l : null, space: a.space_name, tab: a.tab_name, pane: a.pane,
+      out[a.address] = { label: l && !/^\d+$/.test(l) ? l : null, space: a.space_name, where: whereOf(a), tab: a.tab_name, pane: a.pane,
         status: a.status, cat: variantOf(this.cats, a.address) ? catPath(variantOf(this.cats, a.address)) : null };
     }
     const json = JSON.stringify(out);
@@ -464,32 +459,6 @@ export default class Agents extends View {
         .child(button("fd-save", d.group ? "Save" : "Add", "primary", () => this.saveFlag())));
   }
 
-  sortMenu(t) {
-    const on = sortOf().id;
-    return v_flex()
-      .w_full()
-      .p(5)
-      .bg(t.popover)
-      .text_size(12.8)
-      .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Sort agents"))
-      .children(SORTS.map((s) => h_flex()
-        .id(`sort-${s.id}`)
-        .h(31)
-        .px(8)
-        .gap(9)
-        .rounded(7)
-        .items_center()
-        .text_color(t.foreground)
-        .hover((el) => el.bg(t.hover))
-        .on_click(() => {
-          setShared("agents.sort", s.id);
-          closeOverlay(props().overlay);
-        })
-        .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().child(s.label))
-        .when(s.id === on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)))));
-  }
-
   peek(addr) {
     run("terminal.peek", { terminal: addr });
   }
@@ -576,12 +545,10 @@ export default class Agents extends View {
 
   render(cx) {
     const t = theme();
-    if (props()?.sortMenu) return this.sortMenu(t);
     if (props()?.agentMenu) return this.agentMenu(t, props().agentMenu);
     if (props()?.flagDialog) return this.flagDialog(t);
     if (props()?.parentPicker) return this.parentPicker(t);
     const collapsed = narrow();
-    const sort = sortOf();
     // A finished agent marked read (menu.js) reads as idle everywhere here, badge included.
     const raw = agents();
     const readSeen = shared("kitty.readDone") ?? {};
@@ -656,12 +623,11 @@ export default class Agents extends View {
     list = list.filter((a) => a.pinned || !nested.has(a.address));
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
-    const byPriority = sort.id === "priority";
     // A helper's done is its own row's news: it doesn't pull a working parent out of Working.
     const kidRank = (k) => { const s = kidStatus(k, this.listed); return RANK[s === "done" ? "idle" : s] ?? 0; };
     const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => kidRank(s.t)))]));
     const rankOf = (a) => urgency.get(a.address);
-    if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
+    list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
     const rest = list.filter((a) => !a.pinned);
     list = [...pinned, ...rest];
@@ -672,7 +638,7 @@ export default class Agents extends View {
       const subs = collapsed ? [] : this.tree(all, a.address);
       if (this.folded.has(a.address) || collapsed) return [row(a, i, subs)];
       const kids = treeRows(a.address, subs, this.claudeSubs).map((x) => x.kind === "kid"
-        ? this.subRow(t, x.s, shown, byPriority)
+        ? this.subRow(t, x.s, shown, true)
         : this.claudeSubRow(t, x.sub, x.last, Date.now(), x.lead));
       const fg = kids.length ? groupOf(this.flags, a.address) : null;
       if (!fg) return [row(a, i, subs), ...kids];
@@ -763,7 +729,7 @@ export default class Agents extends View {
     for (const a of list) {
       if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
     }
-    this.publish(list, label, cx);
+    this.publish(list, label, (a) => where(paneOf.get(a.pane)), cx);
     this.noteClosed(list, label, cx);
 
     // ownBar: false when withKids draws the flag bar along the agent and its sub-agents.
@@ -852,30 +818,28 @@ export default class Agents extends View {
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(un, (el) => el.child(div().size(8).rounded(4).flex_none().bg(UNREAD)))
-        .child(this.status(t, a, byPriority && !isPinned));
+        .child(this.status(t, a, !isPinned));
     };
 
-    // Groups in list order: spaces (grouped) or priority sections. Agents of a
-    // space are next to each other in agents(), so neighbours make a group.
+    // Priority sections in list order (the list is sorted by urgency).
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinned }] : [];
     for (const a of rest) {
       const r = rankOf(a) || RANK.idle;
-      const id = byPriority ? `sec-${r}` : `sp-${a.space}`;
+      const id = `sec-${r}`;
       if (groups.at(-1)?.id === id) groups.at(-1).members.push(a);
-      else groups.push({ id, label: byPriority ? SECTION[r] : a.space_name || "", status: byPriority ? SECTION_STATUS[r] : null, members: [a] });
+      else groups.push({ id, label: SECTION[r], status: SECTION_STATUS[r] ?? null, members: [a] });
     }
-    // Tab-less rows go last in their space's group, or in Idle when sorted by priority.
+    // Tab-less rows go last, in Idle.
     for (const x of loose) {
-      const id = byPriority ? `sec-${RANK.idle}` : `sp-${x.space}`;
+      const id = `sec-${RANK.idle}`;
       let g = groups.find((g) => g.id === id);
-      if (!g) groups.push(g = { id, label: byPriority ? SECTION[RANK.idle] : x.space_name || "", status: byPriority ? SECTION_STATUS[RANK.idle] : null, members: [] });
+      if (!g) groups.push(g = { id, label: SECTION[RANK.idle], status: null, members: [] });
       g.members.push(x);
     }
 
-    // A group's header; it folds the group. Folded, it says how many and the most urgent state.
+    // A section's header, with how many; it folds the section.
     const header = (g) => {
       const open = !this.folded.has(g.id);
-      const top = g.members.reduce((m, a) => ((RANK[a.status] ?? 0) > (RANK[m] ?? 0) ? a.status : m), null);
       return h_flex()
         .id(g.id)
         .px(8)
@@ -893,10 +857,9 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(div().truncate().text_color(t[g.status] ?? t.dim).child(g.label))
-        .when(byPriority || !open, (el) => el.child(div().text_color(t.dim).child(String(g.members.length))))
+        .child(div().text_color(t.dim).child(String(g.members.length)))
         .child(div().flex_1())
         .when(!open, (el) => el
-          .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
     const rows = collapsed
@@ -920,17 +883,7 @@ export default class Agents extends View {
             .flex_none()
             .items_center()
             .justify_between()
-            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents"))
-            .child(
-              div()
-                .id("ag-sort")
-                .text_size(11)
-                .text_color(t.dim)
-                .hover((s) => s.text_color(t.foreground))
-                .on_click(() => openOverlay({ mod: "kitty-agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }))
-                .tooltip(`Sort agents: ${sort.label}`)
-                .child(svg(`mods/workspace-chrome/${sort.icon}.svg`).size(14)),
-            ),
+            .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Agents")),
         ),
       )
       .when(list.length === 0 && !collapsed, (el) =>
