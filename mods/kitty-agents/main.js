@@ -11,6 +11,7 @@ import { assignSlots, addressOf } from "./slots.js";
 import { badgeText } from "./badge.js";
 import { COLORS, hexOf, groupOf, newGroup, flag, renameGroup, recolorGroup, deleteGroup, pruneFlags, migrate } from "./flags.js";
 import { parentOf, adopt, effectiveParents, pruneParents } from "./parents.js";
+import { placeName, placeTip } from "./place.js";
 
 const UNREAD = "#3b82f6";
 const FLAGS = "kitty.agentFlags";
@@ -394,11 +395,13 @@ export default class Agents extends View {
     const eff = effectiveParents(shared(PARENTS), terminals());
     const under = (a) => { for (let p = eff.get(a), n = 0; p && n < 50; p = eff.get(p), n++) if (p === address) return true; return false; };
     const tabs = new Map(spaces().flatMap((s) => s.tabs).map((tb) => [tb.id, tb]));
-    const leads = leadPanes(panes());
+    const all = panes();
+    const leads = leadPanes(all);
     return agents().filter((a) => a.address !== address && !under(a.address)).map((a) => {
       const tb = tabs.get(a.tab);
       const name = tb ? title(tb, leads.get(a.tab)) : a.title || "";
-      return { address: a.address, label: !name || /^\d+$/.test(name) ? a.program?.name || a.address : name, space: a.space_name };
+      const where = placeName(all.find((p) => p.pane === a.pane)?.cwd, home());
+      return { address: a.address, label: !name || /^\d+$/.test(name) ? a.program?.name || a.address : name, where };
     });
   }
 
@@ -418,7 +421,7 @@ export default class Agents extends View {
             .on_click(() => { setShared(PARENTS, adopt(shared(PARENTS), address, c.address, eff)); closeOverlay(props().overlay); })
             .child(v ? image(catPath(v)).w(18).h(18).flex_none() : div().w(18).flex_none())
             .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(c.label))
-            .child(div().flex_none().text_size(11).text_color(t.dim).child(c.space ?? ""));
+            .child(div().flex_none().max_w(90).truncate().text_size(11).text_color(t.dim).child(c.where ?? ""));
         })));
   }
 
@@ -643,9 +646,10 @@ export default class Agents extends View {
     });
     // A flagged row: a bar in the group's color on its left edge, the group's name as a chip.
     const flagBar = (g) => div().absolute().left(1).top(10).bottom(10).w(3).rounded(2).bg(hexOf(g.color));
-    const metaLine = (g, meta, id) => h_flex().min_w(0).gap(5).items_center().text_size(11).text_color(t.dim)
+    // tip: the whole folder and git branch (place.js), on hover.
+    const metaLine = (g, meta, id, tip) => h_flex().min_w(0).gap(5).items_center().text_size(11).text_color(t.dim)
       .when(Boolean(g), (el) => el.child(this.flagChip(g, id, 110)))
-      .child(div().min_w(0).truncate().child(meta));
+      .child(div().id(`meta-${id}`).min_w(0).truncate().when(Boolean(tip), (el) => el.tooltip(tip)).child(meta));
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
@@ -713,6 +717,11 @@ export default class Agents extends View {
     // Read the pane snapshot once: every host read copies the whole list into JS.
     const allPanes = panes();
     const leads = leadPanes(allPanes);
+    // Where a pane's terminal is now: the folder's name on the row, the whole path on hover.
+    const paneOf = new Map(allPanes.map((p) => [p.pane, p]));
+    const homeDir = home();
+    const where = (p) => placeName(p?.cwd, homeDir);
+    const whereTip = (p) => placeTip(p?.cwd, p?.branch, homeDir);
     const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
     // Tabs without an agent (a shell, a `flutter run`): a row each, so every tab can be reached
     // with the tab bar gone. Not in the narrow rail, and not settled (put away) tabs.
@@ -727,7 +736,7 @@ export default class Agents extends View {
       const name = title(x.tab, l);
       const label = /^\d+$/.test(name) ? (l.program?.name || l.mod || "Terminal") : name;
       const on = focused()?.tab === x.tab.id;
-      const meta = [byPriority ? x.space_name : null, l.terminal ?? l.mod].filter(Boolean).join(" · ");
+      const meta = [where(l), l.terminal ?? l.mod].filter(Boolean).join(" · ");
       const icon = l.program?.icon
         ? (l.program.tint ? svg(l.program.icon).size(16).text_color(t.muted) : image(l.program.icon).size(16))
         : svg("mods/workspace-chrome/terminal.svg").size(16).text_color(t.muted);
@@ -740,7 +749,7 @@ export default class Agents extends View {
         .child(div().size(22).flex_none().flex().items_center().justify_center().child(icon))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(on ? t.foreground : t.muted).child(label))
-          .child(metaLine(fg, meta, `loose-${x.tab.id}`)));
+          .child(metaLine(fg, meta, `loose-${x.tab.id}`, whereTip(l))));
     };
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
@@ -798,13 +807,13 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
-      // kitty: two lines. The task on top; under it, smaller: space (when no space header
-      // says it), terminal number (vps/t7 for another machine) and time since its last change.
-      const full = byPriority || isPinned;
+      // kitty: two lines. The task on top; under it, smaller: the folder it runs in now,
+      // terminal number (vps/t7 for another machine) and time since its last change.
+      const p = paneOf.get(a.pane);
       const task = more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       const un = isUnread(this.unread, a.address);
       const slot = this.slots?.[a.address];
-      const meta = [full ? a.space_name : null, slot ? `⌘${slot}` : a.address, when ? duration(now - when) : null].filter(Boolean).join(" \u00b7 ");
+      const meta = [where(p), slot ? `⌘${slot}` : a.address, when ? duration(now - when) : null].filter(Boolean).join(" \u00b7 ");
       const fg = groupOf(this.flags, a.address);
       return h_flex()
         .id(`ag-${a.address}`)
@@ -839,7 +848,7 @@ export default class Agents extends View {
         .when(Boolean(fg) && ownBar, (el) => el.child(flagBar(fg)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(idle && !un ? t.muted : t.foreground).when(un, (el) => el.font_semibold()).child(task))
-          .child(metaLine(fg, meta, `ag-${a.address}`)))
+          .child(metaLine(fg, meta, `ag-${a.address}`, whereTip(p))))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(un, (el) => el.child(div().size(8).rounded(4).flex_none().bg(UNREAD)))
