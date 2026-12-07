@@ -11,13 +11,16 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 ### Agents list (left)
 - **Kittens.** Each agent gets its own cat (16 breeds plus a bow or a hat), and the cat hops while the agent works.
 - **Two-line rows.** The first line is the task. The second is the folder the agent runs in now (whole path and git branch on hover), a `⌘` slot and the time since the last change. Rows are grouped by priority: *Needs you*, *Done*, *Working*, *Idle*.
-- **Sub-agents.** Claude Code sub-agents are nested under their agent, with a ✓ when they finish.
+- **Sub-agents.** Claude Code sub-agents are nested under their agent, with a ✓ when they finish. A teammate whose turn ended counts as finished too.
+- **Move under….** Right click → *Move under…* puts an agent in another agent's tree, as if that one had started it.
 - **Flags.** Right click → *Add to new group…*. A flagged agent gets a colored bar on its left and the group's name as a chip, and the bar runs along all its sub-agents. Groups can be renamed, recolored and deleted.
 - **Mark as unread.** The row and its tab get a blue dot until you look at the agent.
 - **Plain tabs.** A tab with no agent, such as a shell or `npm run dev`, gets its own row, so every tab is one click away.
+- **`hc attach` panes.** A pane attached to an agent's terminal (`hc attach <name>`) shows that agent's sub-agents and session.
+- **Agents that report no status.** Claude Code asks the terminal once at start whether it takes status reports. An agent started while the machine is busy can miss that question and never report, so Herdr doesn't list it. The list finds such agents and reads their status from the session transcript: *working*, *done* or *idle*. A permission prompt still shows as *working*.
 - **Dock badge.** It shows how many agents want you.
 
-<p align="center"><img src="docs/preview/flags.png" width="420" alt="Right-click menu on an agent: unread, pin, tab actions, flag groups"></p>
+<p align="center"><img src="docs/preview/flags.png" width="420" alt="Right-click menu on an agent: unread, pin, tab actions, flag groups, Move under…"></p>
 
 ### Session bar (top)
 - It shows the focused agent's context, the 5h and weekly usage (colored by pace, with the reset time) and the cost.
@@ -26,7 +29,9 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 
 ### Session panel (right)
 - "Where we left off", lines changed and artifacts.
-- The PRs the session created or mentioned, with state, CI progress, review state and unresolved comments.
+- The PRs the session created or mentioned, with state, CI progress, review state and unresolved comments. A bare `#123` whose repo is only guessed from the folder shows once GitHub confirms that the PR exists there.
+- Notion pages the session created, edited or opened, each with its title and status. A click opens the page.
+- What it finds is kept per agent, so switching agents shows the results at once. The transcript is read from where the last scan stopped.
 
 ### Apple Simulator panel (right)
 - iOS Simulators with Boot / Shutdown.
