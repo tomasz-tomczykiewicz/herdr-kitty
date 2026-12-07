@@ -9,7 +9,7 @@ import { dirname } from "node:path";
 import { createScanner } from "./prs.js";
 
 // Bump when the scanner's rules change: saved states from older rules are rescanned.
-const VERSION = 4;
+const VERSION = 7;
 
 const [transcript, stateFile] = process.argv.slice(2);
 let saved = null;

@@ -221,6 +221,77 @@ test("artefakty: stan przechodzi przez state()", async () => {
   assert.deepEqual(two.artifacts().map((x) => [x.url, x.title]), [["https://claude.ai/artifact/ZZ9", "y.html"]]);
 });
 
+test("notion: strony utworzone, edytowane i otwarte w sesji, tytuł z fetch, błędy pomijane", async () => {
+  const { createScanner } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+  const N = "mcp__plugin_design_notion__notion-";
+  const use = (id, name, input) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: N + name, input }] } });
+  const res = (id, text, ts, is_error = false) => JSON.stringify({ type: "user", timestamp: ts, message: { content: [{ type: "tool_result", tool_use_id: id, is_error, content: [{ type: "text", text }] }] } });
+  const A = "429e02c901b58147ae17d19c68e8aeae", B = "40ce02c9-01b5-812d-a4be-ed213f73c2df", Bhex = B.replace(/-/g, "");
+  const s = createScanner();
+  s.feed(jsonl(
+    use("c", "create-pages", { parent: { data_source_id: "x" }, pages: [{ properties: { Task: "[CV Wallet] Ulubione CV", Status: "Waiting", Tags: "[\"New\"]" } }] }),
+    res("c", JSON.stringify({ pages: [{ id: "429e02c9-01b5-8147-ae17-d19c68e8aeae", url: `https://app.notion.com/p/${A}?pvs=204` }] }), "2027-01-15T08:00:00.000Z"),
+    use("f", "fetch", { id: Bhex }),
+    res("f", JSON.stringify({ metadata: { type: "page" }, title: "Testy penetracyjne", url: `https://app.notion.com/p/${Bhex}?pvs=204`, text: "..." }), "2027-01-15T08:10:00.000Z"),
+    use("g", "fetch", { id: "https://app.notion.com/p/acme/Tylko-czytana-11112222333344445555666677778888" }),
+    res("g", JSON.stringify({ title: "Tylko czytana", url: "https://app.notion.com/p/11112222333344445555666677778888" }), "2027-01-15T08:15:00.000Z"),
+    use("u", "update-page", { page_id: B, command: "update_content", content_updates: [] }),
+    res("u", JSON.stringify({ page_id: B }), "2027-01-15T08:20:00.000Z"),
+    use("e", "update-page", { page_id: "99990000aaaabbbbccccddddeeeeffff", command: "update_content" }),
+    res("e", "Error: page not found", "2027-01-15T08:25:00.000Z", true),
+    use("u2", "update-page", { page_id: A, command: "update_properties", properties: { title: "Ulubione CV (gwiazdka)" } }),
+    res("u2", JSON.stringify({ page_id: A }), "2027-01-15T09:00:00.000Z"),
+  ));
+  const got = s.notion();
+  assert.deepEqual(got.map((x) => [x.url, x.title, x.created]), [
+    [`https://app.notion.com/p/${A}`, "Ulubione CV (gwiazdka)", Date.parse("2027-01-15T08:00:00.000Z")],
+    [`https://app.notion.com/p/${Bhex}`, "Testy penetracyjne", null],
+    ["https://app.notion.com/p/11112222333344445555666677778888", "Tylko czytana", null],
+  ]);
+  // Only opened: no edit time, just when it was opened.
+  assert.equal(got[2].updated, null);
+  assert.equal(got[2].opened, Date.parse("2027-01-15T08:15:00.000Z"));
+  assert.equal(got[1].opened, Date.parse("2027-01-15T08:10:00.000Z"));
+  assert.equal(got[0].updated, Date.parse("2027-01-15T09:00:00.000Z"));
+  assert.equal(got[1].updated, Date.parse("2027-01-15T08:20:00.000Z"));
+});
+
+test("notion: zmiana statusu nie nadpisuje tytułu; status z fetch, utworzenia i edycji", async () => {
+  const { createScanner } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+  const N = "mcp__plugin_design_notion__notion-";
+  const use = (id, name, input) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: N + name, input }] } });
+  const res = (id, text, ts) => JSON.stringify({ type: "user", timestamp: ts, message: { content: [{ type: "tool_result", tool_use_id: id, content: [{ type: "text", text }] }] } });
+  const P = "42fe02c901b581dd946bcf66b31e210a", Q = "aaaabbbbccccddddeeeeffff00001111";
+  const props = JSON.stringify({ Area: ["Chat"], Assignee: ["user://x"], Status: "In progress", Task: "[Czat] Pytanie o firmę" });
+  const s = createScanner();
+  s.feed(jsonl(
+    use("f", "fetch", { id: P }),
+    res("f", JSON.stringify({ title: "[Czat] Pytanie o firmę", url: `https://app.notion.com/p/${P}?pvs=204`, text: `<page>\n<properties>\n${props}\n</properties>\n</page>` }), "2027-01-15T08:00:00.000Z"),
+    use("u", "update-page", { page_id: P, command: "update_properties", properties: { Status: "Testing", Assignee: ["user://x", "user://y"] } }),
+    res("u", JSON.stringify({ page_id: "42fe02c9-01b5-81dd-946b-cf66b31e210a" }), "2027-01-15T08:30:00.000Z"),
+    use("c", "create-pages", { pages: [{ properties: { Task: "[CV] Nowy ticket", Status: "Backlog" } }] }),
+    res("c", JSON.stringify({ pages: [{ id: Q, url: `https://app.notion.com/p/${Q}` }] }), "2027-01-15T08:10:00.000Z"),
+  ));
+  assert.deepEqual(s.notion().map((x) => [x.title, x.status]), [["[Czat] Pytanie o firmę", "Testing"], ["[CV] Nowy ticket", "Backlog"]]);
+});
+
+test("notion: otwarta baza danych to nie ticket", async () => {
+  const { createScanner } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+  const use = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "f", name: "mcp__plugin_design_notion__notion-fetch", input: { id: "x" } }] } });
+  const res = JSON.stringify({ type: "user", timestamp: "2027-01-15T08:00:00.000Z", message: { content: [{ type: "tool_result", tool_use_id: "f", content: JSON.stringify({ metadata: { type: "database" }, title: "Bugs", url: "https://app.notion.com/p/aaaabbbbccccddddeeeeffff00001111" }) }] } });
+  const s = createScanner(); s.feed(jsonl(use, res));
+  assert.deepEqual(s.notion(), []);
+});
+
+test("notion: stan przechodzi przez state(), tytuł strony bez kolumny title", async () => {
+  const { createScanner } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+  const use = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "c", name: "mcp__claude_ai_Notion__notion-create-pages", input: { pages: [{ properties: { title: "Notatki ze spotkania" } }] } }] } });
+  const res = JSON.stringify({ type: "user", timestamp: "2027-01-15T08:00:00.000Z", message: { content: [{ type: "tool_result", tool_use_id: "c", content: '{"pages":[{"id":"aaaabbbbccccddddeeeeffff00001111","url":"https://app.notion.com/p/aaaabbbbccccddddeeeeffff00001111"}]}' }] } });
+  const one = createScanner(); one.feed(use);
+  const two = createScanner(JSON.parse(JSON.stringify(one.state()))); two.feed(res);
+  assert.deepEqual(two.notion().map((x) => [x.url, x.title]), [["https://app.notion.com/p/aaaabbbbccccddddeeeeffff00001111", "Notatki ze spotkania"]]);
+});
+
 test("gh pr create po heredoc commita liczy się jako utworzony; treść heredoców dalej ignorowana", () => {
   const cmd = [
     "git add -A && git commit -q -F - <<'EOF'",

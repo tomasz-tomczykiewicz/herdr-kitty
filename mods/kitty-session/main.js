@@ -7,7 +7,8 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { focused, agents, shared, setShared, theme, exec, checking, layout, home, appHome } from "herdr";
+import { focused, agents, terminals, shared, setShared, theme, exec, checking, layout, home, appHome } from "herdr";
+import { createAttachResolver } from "./attach.js";
 import * as fs from "fs/promises";
 import { createScanner, prStatus, ciProgress, ciLabel, THREADS_QUERY, unresolvedThreads } from "./prs.js";
 import { newSession } from "./limits.js";
@@ -42,7 +43,27 @@ const MAX_PRS = 15;
 const STATE = { open: ["Open", "#3fb950"], draft: ["Draft", "#8b949e"], merged: ["Merged", "#a371f7"], closed: ["Closed", "#f85149"] };
 const CI = { pass: ["CI ✓", "#3fb950"], fail: ["CI ✗", "#f85149"], pending: ["CI …", "#d29922"] };
 const REVIEW = { approved: ["✔ approved", "#3fb950"], changes: ["✏️ changes", "#d29922"], required: ["👀 review", "#58a6ff"] };
+// A Notion status's pill color, from common workflow words (English or Polish); grey otherwise.
+function statusColor(status) {
+  const s = String(status).toLowerCase();
+  if (/done|deployed|released|closed|zrobion|gotow|wdrożon/.test(s)) return "#3fb950";
+  if (/block|reject|cancel|odrzuc|anulow/.test(s)) return "#f85149";
+  if (/test|review|qa|weryfik/.test(s)) return "#d29922";
+  if (/deploy|merge|wdroż/.test(s)) return "#a371f7";
+  if (/progress|doing|w trakcie|todo|to do/.test(s)) return "#58a6ff";
+  return "#8b949e";
+}
 const AGENT = { working: ["working", "working"], blocked: ["needs you", "blocked"], done: ["done", "done"], idle: ["idle", "dim"] };
+
+function readJSON(key) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+function writeJSON(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+}
 
 function ago(ms) {
   if (!Number.isFinite(ms)) return "";
@@ -60,11 +81,15 @@ export default class Session extends View {
     this.session = null;
     this.missing = false;
     this.prs = [];
-    this.status = {}; // url → { title, state, ci, review, at } | { error, at }
+    this.status = readJSON("prStatus"); // url → { title, state, ci, review, at } | { error, at }
+    // What each agent's conversation turned up (PRs, artifacts, Notion, recap), kept across
+    // restarts: a switch shows it at once and the scan only adds what's new.
+    this.found = readJSON("found"); // address → { prs, artifacts, notion, recap }
     this.scanned = {}; // transcript path → status line `at` it was scanned for
     this.scanners = {}; // transcript path → scanner
     this.dirRepos = {}; // folder the session cd'd into → "owner/repo" | null
     this.loading = false;
+    this.attachedTo = createAttachResolver(exec, terminals);
     if (checking()) return;
     cx.timer.every(5000, (cx) => this.load(cx));
   }
@@ -85,7 +110,10 @@ export default class Session extends View {
     this.loading = true;
     try {
       let s = null;
-      try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${t.replace(/\//g, "_")}.json`, "utf8")); } catch { s = null; }
+      const read = async (a) => { try { return JSON.parse(await fs.readFile(`${SESSIONS}/${a.replace(/\//g, "_")}.json`, "utf8")); } catch { return null; } };
+      s = await read(t);
+      // An `hc attach` pane shows another terminal: its session is that one's.
+      if (!s) { const own = await this.attachedTo(t); if (own !== t) s = await read(own); }
       if (t !== this.loadedFor) return;
       if (!s?.input) {
         // New agent, no status line yet: show the account's limits from the freshest other session.
@@ -102,8 +130,11 @@ export default class Session extends View {
       this.session = s; this.missing = false;
       cx.notify(); // stats now; PRs and their state follow
       await this.readPRs(s);
-      if (t === this.loadedFor) this.prsReady = true;
+      if (t !== this.loadedFor) return;
+      this.prsReady = true;
+      this.remember(t);
       await this.fetchStatuses();
+      this.saveStatuses();
     } finally {
       this.loading = false;
       if (t === this.loadedFor) cx.notify();
@@ -126,6 +157,7 @@ export default class Session extends View {
     const scan = { scanner: this.scanners[path] };
     this.recap = scan.scanner.recap();
     this.artifacts = scan.scanner.artifacts().slice(0, 8);
+    this.notion = scan.scanner.notion().slice(0, 8);
     // The session's own repo and the folders it worked in, from their git remotes (local, no network).
     await this.resolveDirs([...(cwd ? [cwd] : []), ...scan.scanner.dirs()]);
     this.prs = scan.scanner.prs(cwd ? this.dirRepos[cwd] ?? null : null, this.dirRepos).slice(0, MAX_PRS);
@@ -141,6 +173,20 @@ export default class Session extends View {
         this.dirRepos[d] = r.code === 0 && m ? m[1] : null;
       } catch { this.dirRepos[d] = null; }
     }));
+  }
+
+  // Keeps what this agent's scan found; drops agents that are gone.
+  remember(address) {
+    const live = new Set(agents().map((a) => a.address));
+    for (const k of Object.keys(this.found)) if (!live.has(k)) delete this.found[k];
+    this.found[address] = { prs: this.prs, artifacts: this.artifacts, notion: this.notion, recap: this.recap };
+    writeJSON("found", this.found);
+  }
+
+  // PR states of the PRs still listed somewhere, so a restart shows them before gh answers.
+  saveStatuses() {
+    const urls = new Set(Object.values(this.found).flatMap((f) => (f?.prs ?? []).map((p) => p.url)));
+    writeJSON("prStatus", Object.fromEntries(Object.entries(this.status).filter(([u]) => urls.has(u))));
   }
 
   async fetchStatuses() {
@@ -234,6 +280,23 @@ export default class Session extends View {
           [a.updated ? `updated ${ago(a.updated)}` : null, "claude.ai"].filter(Boolean).join(" · "))));
   }
 
+  // A Notion page the session created, edited or opened; a click opens it. Under its name: its status, then when.
+  notionCard(t, n) {
+    const when = n.created != null && n.created === n.updated ? `created ${ago(n.created)}`
+      : n.updated && n.updated >= (n.opened ?? 0) ? `edited ${ago(n.updated)}`
+      : n.opened ? `opened ${ago(n.opened)}` : null;
+    return h_flex().id(`notion-${n.id}`).gap(10).p(10).rounded(10).bg(t.raised).border_1().border_color(t.border).items_center()
+      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click(() => { exec("open", [n.url]).catch(() => {}); })
+      .child(div().size(28).flex_none().rounded(8).bg(t.hover).border_1().border_color(t.border).flex().items_center().justify_center()
+        .text_size(14).font_bold().text_color(t.foreground).child("N"))
+      .child(v_flex().flex_1().min_w(0).gap(4)
+        .child(div().truncate().text_size(12.5).font_medium().child(n.title || "Notion page"))
+        .child(h_flex().gap(6).items_center().min_w(0)
+          .when(Boolean(n.status), (el) => el.child(this.pill(n.status, statusColor(n.status))))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child([when, "Notion"].filter(Boolean).join(" · ")))));
+  }
+
   prCard(t, p) {
     const st = this.status[p.url];
     const pills = [];
@@ -285,8 +348,11 @@ export default class Session extends View {
     const address = this.target();
     if (address !== this.loadedFor) {
       this.loadedFor = address;
-      this.session = null; this.missing = false; this.prs = []; this.prsReady = false;
-      this.recap = null; this.artifacts = [];
+      // What the last scan found shows at once; the scan below only adds what's new.
+      const known = address ? this.found[address] : null;
+      this.session = null; this.missing = false;
+      this.prs = known?.prs ?? []; this.prsReady = Boolean(known);
+      this.recap = known?.recap ?? null; this.artifacts = known?.artifacts ?? []; this.notion = known?.notion ?? [];
       cx.spawn(async (cx) => this.load(cx));
     }
     const info = (shared("kitty.agents") ?? {})[address] ?? null;
@@ -327,6 +393,9 @@ export default class Session extends View {
               .when(this.artifacts?.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
                 .child(this.heading(t, `Artifacts · ${this.artifacts.length}`))
                 .children(this.artifacts.map((a) => this.artifactCard(t, a)))))
+              .when(this.notion?.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
+                .child(this.heading(t, `Notion · ${this.notion.length}`))
+                .children(this.notion.map((n) => this.notionCard(t, n)))))
               .child(v_flex().gap(8).pt(4)
                 .child(this.heading(t, `Pull requests${this.prs.length ? ` · ${this.prs.length}` : ""}`))
                 .when(!this.prs.length, (el) => el.child(note(this.prsReady ? "No PRs mentioned." : "Looking for PRs in the conversation…")))
