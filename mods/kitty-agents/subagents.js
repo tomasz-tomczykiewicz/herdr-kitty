@@ -2,7 +2,9 @@
 // for them. Claude Code keeps each one in <transcript>/subagents/agent-<id>.{meta.json,jsonl};
 // this lists them. Pure: tested with Node.
 
-// For folder $1, one line per subagent: id, meta mtime, jsonl mtime, first timestamp, meta JSON.
+// For folder $1, one line per subagent: id, meta mtime, jsonl mtime, first timestamp, rest, meta JSON.
+// rest: "rest" when its newest message is its own finished turn (end_turn). A teammate
+// (taskKind in_process_teammate) never gets meta.finished: it waits for mail after each turn.
 // With the parent transcript as $2, first a "KILLED <iso>" line: Claude Code's latest
 // agents_killed (it names no agents: it stops every one running then).
 export const LIST_SCRIPT = `d="$1"; [ -d "$d" ] || exit 0
@@ -15,7 +17,9 @@ for m in "$d"/agent-*.meta.json; do
   id=\${m##*/agent-}; id=\${id%.meta.json}; j="$d/agent-$id.jsonl"
   mm=$(stat -f %m "$m" 2>/dev/null || echo 0); jm=$(stat -f %m "$j" 2>/dev/null || echo 0)
   st=$(head -c 4000 "$j" 2>/dev/null | grep -o '"timestamp":"[^"]*"' | head -1 | cut -d'"' -f4)
-  printf '%s\\t%s\\t%s\\t%s\\t' "$id" "$mm" "$jm" "$st"; tr -d '\\n' < "$m"; echo
+  l=$(tail -c 400000 "$j" 2>/dev/null | grep -E '"type":"(user|assistant)"' | tail -1); r=
+  case "$l" in *'"type":"assistant"'*) case "$l" in *'"stop_reason":"end_turn"'*) r=rest;; esac;; esac
+  printf '%s\\t%s\\t%s\\t%s\\t%s\\t' "$id" "$mm" "$jm" "$st" "$r"; tr -d '\\n' < "$m"; echo
 done`;
 
 const DONE_FOR = 600; // a finished one stays this long (s)
@@ -30,16 +34,18 @@ export function parseSubagents(stdout, nowSec) {
   const killedAt = kill ? Date.parse(kill.slice(7)) / 1000 : NaN;
   for (const raw of lines) {
     const parts = raw.split("\t");
-    if (parts.length < 5) continue;
-    const [id, metaM, jsonlM, start] = parts;
+    if (parts.length < 6) continue;
+    const [id, metaM, jsonlM, start, rest] = parts;
     let meta;
-    try { meta = JSON.parse(parts.slice(4).join("\t")); } catch { continue; }
+    try { meta = JSON.parse(parts.slice(5).join("\t")); } catch { continue; }
     if (!meta || typeof meta !== "object") continue;
     const activity = Math.max(Number(jsonlM) || 0, Number(metaM) || 0);
     // Not finished, but quiet since a later agents_killed: it was stopped then.
     const killed = meta.finished !== true && Number.isFinite(killedAt) && activity <= killedAt;
-    const running = meta.finished !== true && !killed;
-    const finishedAt = running ? null : killed ? killedAt : Number(metaM) || 0;
+    // Its turn ended and no new message came: done (a teammate waiting), since its last write.
+    const resting = meta.finished !== true && !killed && rest === "rest";
+    const running = meta.finished !== true && !killed && !resting;
+    const finishedAt = running ? null : killed ? killedAt : resting ? activity : Number(metaM) || 0;
     if (!running && nowSec - finishedAt > DONE_FOR) continue;
     if (running && nowSec - activity > STALE) continue;
     const started = start ? Date.parse(start) / 1000 : null;

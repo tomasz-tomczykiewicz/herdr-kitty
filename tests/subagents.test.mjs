@@ -9,7 +9,8 @@ const { LIST_SCRIPT, parseSubagents, lastText, treeRows } = await import(`${home
 
 const NOW = 1_800_000_000;
 const meta = (o) => JSON.stringify({ agentType: "general-purpose", description: "Review x", model: "opus", finished: false, ...o });
-const line = (id, metaM, jsonlM, start, m) => [id, metaM, jsonlM, start, m].join("\t");
+// end: "rest" when the transcript ends on the agent's finished turn (a teammate waiting for mail).
+const line = (id, metaM, jsonlM, start, m, end = "") => [id, metaM, jsonlM, start, end, m].join("\t");
 
 test("działający i świeżo skończony widoczni, stary skończony i zawieszony ukryci", () => {
   const out = [
@@ -100,6 +101,35 @@ test("LIST_SCRIPT czyta ostatnie agents_killed z transkryptu rodzica", () => {
   mkdirSync(join(dir, "subagents"));
   const out = execFileSync("sh", ["-c", LIST_SCRIPT, "list", join(dir, "subagents"), parent], { encoding: "utf8" });
   assert.equal(out.trim(), "KILLED\t2027-01-15T09:00:00.000Z");
+});
+
+test("teammate po zakończonej turze (rest) to skończony, nie działający", () => {
+  const tm = meta({ description: "Review+fix", taskKind: "in_process_teammate" });
+  const out = [
+    line("t1", NOW - 1000, NOW - 1000, "", tm, "rest"),
+    line("t2", NOW - 200, NOW - 200, "", tm, "rest"),
+    line("t3", NOW - 30, NOW - 30, "", tm),
+  ].join("\n");
+  const got = parseSubagents(out, NOW);
+  assert.deepEqual(got.map((s) => [s.id, s.running]), [["t3", true], ["t2", false]]);
+  assert.equal(got[1].finishedAt, NOW - 200);
+});
+
+test("LIST_SCRIPT: rest gdy transkrypt kończy się turą agenta, nie gdy przyszła nowa wiadomość", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kitty-sub-"));
+  const user = (t) => JSON.stringify({ type: "user", timestamp: "2027-01-15T08:00:00.000Z", message: { role: "user", content: t } });
+  const said = (stop) => JSON.stringify({ parentUuid: "p", message: { role: "assistant", stop_reason: stop, content: [{ type: "text", text: 'raport \"stop_reason\":\"end_turn\"' }] }, type: "assistant" });
+  const blob = JSON.stringify({ type: "api-request-blob", message: { role: "assistant", content: [] } });
+  const write = (id, lines) => {
+    writeFileSync(join(dir, `agent-${id}.meta.json`), meta({ taskKind: "in_process_teammate" }) + "\n");
+    writeFileSync(join(dir, `agent-${id}.jsonl`), lines.join("\n") + "\n");
+  };
+  write("r1", [user("go"), blob, said("end_turn")]);
+  write("r2", [user("go"), said("end_turn"), user("jeszcze raz")]);
+  write("r3", [user("go"), said("tool_use")]);
+  const out = execFileSync("sh", ["-c", LIST_SCRIPT, "list", dir], { encoding: "utf8" });
+  const ends = Object.fromEntries(out.trim().split("\n").map((l) => l.split("\t")).map((p) => [p[0], p[4]]));
+  assert.deepEqual(ends, { r1: "rest", r2: "", r3: "" });
 });
 
 test("treeRows puts each Herdr child's Claude subagents right under it, one level deeper", () => {
