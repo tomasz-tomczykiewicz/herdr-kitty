@@ -4,6 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { assign, catPath, variantOf } from "./cats.js";
 import { LIST_SCRIPT, parseSubagents, lastText, treeRows } from "./subagents.js";
+import { createAttachResolver } from "./attach.js";
 import { menuItems, runItem, menuHeight } from "./menu.js";
 import { settle, isUnread, seenStatus, pruneReadDone } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
@@ -130,6 +131,7 @@ export default class Agents extends View {
     cx.timer.every(30000, (cx) => cx.notify());
     // Claude Code subagents (no terminal of their own), read every 5 s outside the UI thread.
     this.claudeSubs = {}; // agent address → [subagent]
+    this.attachedTo = createAttachResolver(exec, terminals);
     this.subsKey = "";
     if (!checking()) cx.timer.every(5000, (cx) => this.refreshSubs(cx));
     // Closed Claude agents, for Cmd+Shift+T ("kitty-agents.reopen" in keys.json).
@@ -252,7 +254,12 @@ export default class Agents extends View {
         for (const a of agents()) {
           if (a.app !== "claude-code" || a.address.includes("/")) continue;
           let s = null;
-          try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${a.address}.json`, "utf8")); } catch { continue; }
+          try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${a.address}.json`, "utf8")); } catch {
+            // An `hc attach` pane shows another terminal: its subagents are that session's.
+            const own = await this.attachedTo(a.address);
+            if (own === a.address) continue;
+            try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${own}.json`, "utf8")); } catch { continue; }
+          }
           const tp = s?.input?.transcript_path;
           if (!tp) continue;
           const dir = tp.replace(/\.jsonl$/, "") + "/subagents";
