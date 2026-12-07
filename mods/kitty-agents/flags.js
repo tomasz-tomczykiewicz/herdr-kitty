@@ -1,5 +1,6 @@
-// Flags: an agent (or a tab without one, by its terminal) put in a named, colored group.
-// Shared "kitty.agentFlags" = { groups: [{id, name, color}], flags: {address: groupId},
+// Flags (shown as tags): an agent (or a tab without one, by its terminal) put in named, colored
+// groups, several at once. Shared "kitty.agentFlags" = { groups: [{id, name, color}],
+// flags: {address: [groupId, …]} (an older single groupId reads as a list of one),
 // seen: {address: ms last seen live} }. kitty-tabs keeps an exact copy of this file (menu.js
 // imports it). Pure: tested with Node. Never mutates its input; garbage state reads as empty.
 
@@ -20,16 +21,28 @@ const KEEP = 7 * 24 * 3600 * 1000; // a flag whose terminal is gone this long is
 const SEEN_EVERY = 3600 * 1000; // how stale `seen` may get before a write refreshes it
 const obj = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : {});
 
+const ids = (v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+
+// flags kept as the same object when every value is already a list of ids.
 function norm(state) {
   const s = obj(state);
   const groups = Array.isArray(s.groups) ? s.groups.filter((g) => g && typeof g.id === "string") : [];
-  return { groups, flags: obj(s.flags), seen: obj(s.seen) };
+  let flags = obj(s.flags);
+  if (Object.values(flags).some((v) => !Array.isArray(v) || v.some((x) => typeof x !== "string"))) {
+    flags = Object.fromEntries(Object.entries(flags).map(([a, v]) => [a, ids(v)]).filter(([, v]) => v.length));
+  }
+  return { groups, flags, seen: obj(s.seen) };
 }
 
-export function groupOf(state, address) {
+// An address's tags, in the order they were added (ids of deleted groups skipped).
+export function tagsOf(state, address) {
   const s = norm(state);
-  const id = s.flags[address];
-  return id ? s.groups.find((g) => g.id === id) ?? null : null;
+  return (s.flags[address] ?? []).map((id) => s.groups.find((g) => g.id === id)).filter(Boolean);
+}
+
+// Its first tag: the color of its bar.
+export function groupOf(state, address) {
+  return tagsOf(state, address)[0] ?? null;
 }
 
 export function newGroup(state, name, now) {
@@ -43,15 +56,23 @@ export function newGroup(state, name, now) {
 export function flag(state, address, groupId) {
   const s = norm(state);
   if (!s.groups.some((g) => g.id === groupId)) return state;
-  return { ...s, flags: { ...s.flags, [address]: groupId } };
+  const now = s.flags[address] ?? [];
+  return now.includes(groupId) ? s : { ...s, flags: { ...s.flags, [address]: [...now, groupId] } };
 }
 
-export function unflag(state, address) {
+// Removes one tag, or all of them without groupId; with none left the address drops out.
+export function unflag(state, address, groupId) {
   const s = norm(state);
   const flags = { ...s.flags }, seen = { ...s.seen };
-  delete flags[address];
-  delete seen[address];
+  const left = groupId === undefined ? [] : (flags[address] ?? []).filter((g) => g !== groupId);
+  if (left.length) flags[address] = left;
+  else { delete flags[address]; delete seen[address]; }
   return { ...s, flags, seen };
+}
+
+export function toggleTag(state, address, groupId) {
+  const s = norm(state);
+  return (s.flags[address] ?? []).includes(groupId) ? unflag(s, address, groupId) : flag(s, address, groupId);
 }
 
 const editGroup = (state, groupId, change) => {
@@ -70,7 +91,7 @@ export function recolorGroup(state, groupId, colorId) {
 
 export function deleteGroup(state, groupId) {
   const s = norm(state);
-  const flags = Object.fromEntries(Object.entries(s.flags).filter(([, g]) => g !== groupId));
+  const flags = Object.fromEntries(Object.entries(s.flags).map(([a, l]) => [a, l.filter((g) => g !== groupId)]).filter(([, l]) => l.length));
   const seen = Object.fromEntries(Object.entries(s.seen).filter(([a]) => a in flags));
   return { groups: s.groups.filter((g) => g.id !== groupId), flags, seen };
 }
@@ -85,7 +106,7 @@ export function pruneFlags(state, liveAddresses, now) {
   // A state not already in shape gets written back in shape.
   let changed = !(state && Array.isArray(state.groups) && s.flags === state.flags && s.seen === state.seen);
   const flags = {}, seen = {};
-  for (const [address, groupId] of Object.entries(s.flags)) {
+  for (const [address, groupId] of Object.entries(s.flags)) { // groupId: the address's list of ids
     const at = Number.isFinite(s.seen[address]) ? s.seen[address] : null;
     if (live.has(address)) {
       if (at == null || now - at > SEEN_EVERY) { seen[address] = now; changed = true; } else seen[address] = at;
@@ -119,7 +140,7 @@ export function migrate(tabGroups, membersOf, now) {
     for (const [tabId, groupId] of Object.entries(obj(sp?.tabs))) {
       const id = ids.get(groupId);
       if (!id) continue;
-      for (const address of membersOf(spaceId, tabId) ?? []) flags[address] = id;
+      for (const address of membersOf(spaceId, tabId) ?? []) flags[address] = [...(flags[address] ?? []).filter((x) => x !== id), id];
     }
   }
   return { groups, flags, seen: {} };

@@ -5,7 +5,7 @@
 // target: { agents: [{address, pinned, status, seq}], tab: tabId | null, space: spaceId | null,
 //   terminal?: address of a tab-less row (a tab with no agent) }
 import { isUnread, markRead, markUnread, readDone, seenStatus } from "./unread.js";
-import { groupOf, flag, unflag } from "./flags.js";
+import { tagsOf, toggleTag } from "./flags.js";
 import { parentOf, release } from "./parents.js";
 
 const UNREAD = "kitty.unread";
@@ -31,13 +31,14 @@ export function menuItems(target, unreadState, readDoneState, flagsState, parent
     ? [{ id: "rename", label: "Rename tab" }, { id: "new", label: "New tab" }, { id: "close", label: "Close tab" }]
     : [];
   const address = flagsState === undefined ? null : flagAddress(target);
-  const mine = address ? groupOf(flagsState, address) : null;
-  const groups = Array.isArray(flagsState?.groups) ? flagsState.groups : [];
+  // Tags: every group, checked when it has it (a click toggles); Edit for each of its own.
+  const mine = address ? tagsOf(flagsState, address) : [];
+  const groups = Array.isArray(flagsState?.groups) ? flagsState.groups.filter((g) => g && typeof g.id === "string") : [];
   const flags = address
     ? [
-        { id: "flag-new", label: "Add to new group\u2026" },
-        ...groups.filter((g) => g && g.id !== mine?.id).map((g) => ({ id: `flag:${g.id}`, label: `Add to ${g.name}` })),
-        ...(mine ? [{ id: "flag-edit", label: `Edit ${mine.name}\u2026` }, { id: "unflag", label: "Remove flag" }] : []),
+        ...groups.map((g) => ({ id: `tag:${g.id}`, label: g.name, checked: mine.some((m) => m.id === g.id), color: g.color })),
+        { id: "flag-new", label: "New tag\u2026" },
+        ...mine.map((g) => ({ id: `flag-edit:${g.id}`, label: `Edit ${g.name}\u2026` })),
       ]
     : [];
   const who = parentsState === undefined ? null : flagAddress(target);
@@ -66,12 +67,11 @@ export function runItem(id, target, api) {
   } else if (id === "rename") api.run("tab.rename", { id: target.tab });
   else if (id === "new") api.run("tab.new", { space: target.space });
   else if (id === "close") api.run("tab.close", { id: target.tab });
-  else if (id === "flag-new" || id === "flag-edit") {
+  else if (id === "flag-new" || id.startsWith("flag-edit:")) {
     const address = flagAddress(target);
-    const group = id === "flag-edit" ? groupOf(api.shared(FLAGS), address)?.id ?? null : null;
+    const group = id === "flag-new" ? null : id.slice(10);
     if (address) api.openFlagDialog?.({ group, address });
-  } else if (id === "unflag") api.setShared(FLAGS, unflag(api.shared(FLAGS), flagAddress(target)));
-  else if (id.startsWith("flag:")) api.setShared(FLAGS, flag(api.shared(FLAGS), flagAddress(target), id.slice(5)));
+  } else if (id.startsWith("tag:")) api.setShared(FLAGS, toggleTag(api.shared(FLAGS), flagAddress(target), id.slice(4)));
   else if (id === "move") { const address = flagAddress(target); if (address) api.openParentPicker?.({ address }); }
   else if (id === "moveout") api.setShared(PARENTS, release(api.shared(PARENTS), flagAddress(target)));
 }

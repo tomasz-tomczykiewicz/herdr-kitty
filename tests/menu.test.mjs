@@ -61,35 +61,41 @@ test("runItem acts on every agent of the target and on its tab", () => {
 
 const FLAGS = { groups: [{ id: "f1", name: "CV", color: "red" }, { id: "f2", name: "Billing", color: "blue" }], flags: {}, seen: {} };
 
-test("with the flags state: Flag items after a separator", () => {
-  assert.deepEqual(labels(menuItems(one, {}, {}, FLAGS)).slice(6), ["—", "Add to new group…", "Add to CV", "Add to Billing"]);
+test("with the flags state: every tag (unchecked), then New tag…", () => {
+  const items = menuItems(one, {}, {}, FLAGS);
+  assert.deepEqual(labels(items).slice(6), ["—", "CV", "Billing", "New tag…"]);
+  assert.deepEqual(items.filter((i) => i.id?.startsWith("tag:")).map((i) => i.checked), [false, false]);
 });
 
-test("a flagged agent: other groups, Edit and Remove flag", () => {
-  const flagged = { ...FLAGS, flags: { t1: "f1" } };
-  assert.deepEqual(labels(menuItems(one, {}, {}, flagged)).slice(6), ["—", "Add to new group…", "Add to Billing", "Edit CV…", "Remove flag"]);
+test("a tagged agent: its tags checked, Edit for each of them", () => {
+  const tagged = { ...FLAGS, flags: { t1: ["f1"] } };
+  const items = menuItems(one, {}, {}, tagged);
+  assert.deepEqual(labels(items).slice(6), ["—", "CV", "Billing", "New tag…", "Edit CV…"]);
+  assert.deepEqual(items.filter((i) => i.id?.startsWith("tag:")).map((i) => [i.id, i.checked]), [["tag:f1", true], ["tag:f2", false]]);
+  assert.deepEqual(labels(menuItems(one, {}, {}, { ...FLAGS, flags: { t1: "f2" } })).slice(-2), ["New tag…", "Edit Billing…"], "old single-id state");
 });
 
-test("a tab-less row flags its terminal", () => {
+test("a tab-less row tags its terminal", () => {
   const row = { agents: [], tab: "tb1", space: "sp1", terminal: "t7" };
-  assert.deepEqual(labels(menuItems(row, {}, {}, FLAGS)), ["Rename tab", "New tab", "Close tab", "—", "Add to new group…", "Add to CV", "Add to Billing"]);
+  assert.deepEqual(labels(menuItems(row, {}, {}, FLAGS)), ["Rename tab", "New tab", "Close tab", "—", "CV", "Billing", "New tag…"]);
   const store = { "kitty.agentFlags": FLAGS };
   const api = { run: () => {}, shared: (k) => store[k], setShared: (k, v) => { store[k] = v; }, focusedTerminal: () => null, now: () => 5 };
-  runItem("flag:f2", row, api);
-  assert.equal(store["kitty.agentFlags"].flags.t7, "f2");
+  runItem("tag:f2", row, api);
+  assert.deepEqual(store["kitty.agentFlags"].flags.t7, ["f2"]);
 });
 
-test("runItem: flag, unflag, and the dialog for new and edit", () => {
+test("runItem: tags toggle; the dialog for new and edit", () => {
   const store = { "kitty.agentFlags": FLAGS };
   const dialogs = [];
   const api = { run: () => {}, shared: (k) => store[k], setShared: (k, v) => { store[k] = v; }, focusedTerminal: () => null, now: () => 5, openFlagDialog: (d) => dialogs.push(d) };
-  runItem("flag:f1", one, api);
-  assert.equal(store["kitty.agentFlags"].flags.t1, "f1");
-  runItem("flag-edit", one, api);
-  runItem("unflag", one, api);
-  assert.equal(store["kitty.agentFlags"].flags.t1, undefined);
+  runItem("tag:f1", one, api);
+  runItem("tag:f2", one, api);
+  assert.deepEqual(store["kitty.agentFlags"].flags.t1, ["f1", "f2"]);
+  runItem("tag:f1", one, api);
+  assert.deepEqual(store["kitty.agentFlags"].flags.t1, ["f2"]);
+  runItem("flag-edit:f2", one, api);
   runItem("flag-new", one, api);
-  assert.deepEqual(dialogs, [{ group: "f1", address: "t1" }, { group: null, address: "t1" }]);
+  assert.deepEqual(dialogs, [{ group: "f2", address: "t1" }, { group: null, address: "t1" }]);
 });
 
 test("with the parents state: Move under…, and Move out once moved", () => {

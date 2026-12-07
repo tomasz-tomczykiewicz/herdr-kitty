@@ -106,3 +106,57 @@ test("pruneFlags with nothing live (right after a start) changes nothing", () =>
   const old = { ...state, seen: { t1: 0 } };
   assert.equal(F.pruneFlags(old, [], 30 * DAY), old);
 });
+
+// Several tags per address (docs/superpowers/specs/2026-12-07-three-line-rows-and-tags-design.md).
+const A = { id: "a", name: "Alpha", color: "blue" }, B = { id: "b", name: "Beta", color: "red" };
+const base = { groups: [A, B], flags: {}, seen: {} };
+
+test("tagsOf reads the old single-id shape as one tag", () => {
+  assert.deepEqual(F.tagsOf({ groups: [A, B], flags: { t1: "a" } }, "t1"), [A]);
+  assert.deepEqual(F.tagsOf(base, "t1"), []);
+  assert.deepEqual(F.tagsOf(null, "t1"), []);
+});
+
+test("flag adds a tag (no duplicates); groupOf is the first one", () => {
+  const s2 = F.flag(F.flag(base, "t1", "a"), "t1", "b");
+  assert.deepEqual(F.tagsOf(s2, "t1"), [A, B]);
+  assert.deepEqual(F.groupOf(s2, "t1"), A);
+  assert.deepEqual(F.flag(F.flag(base, "t1", "a"), "t1", "a").flags.t1, ["a"]);
+  assert.deepEqual(F.flag(F.flag({ groups: [A, B], flags: { t1: "a" } }, "t1", "b"), "t1", "a").flags.t1, ["a", "b"]);
+});
+
+test("unflag removes one tag, or all of them", () => {
+  const s2 = { ...F.flag(F.flag(base, "t1", "a"), "t1", "b"), seen: { t1: 5 } };
+  assert.deepEqual(F.tagsOf(F.unflag(s2, "t1", "a"), "t1"), [B]);
+  assert.equal(F.unflag(s2, "t1", "a").seen.t1, 5);
+  const none = F.unflag(s2, "t1");
+  assert.deepEqual(F.tagsOf(none, "t1"), []);
+  assert.equal("t1" in none.seen, false);
+  assert.equal("t1" in F.unflag(F.unflag(s2, "t1", "a"), "t1", "b").flags, false, "the last one gone: no entry");
+});
+
+test("toggleTag adds a missing tag and removes a present one", () => {
+  const on = F.toggleTag(base, "t1", "a");
+  assert.deepEqual(F.tagsOf(on, "t1"), [A]);
+  assert.deepEqual(F.tagsOf(F.toggleTag(on, "t1", "a"), "t1"), []);
+});
+
+test("deleteGroup keeps the other tags; an address left with none drops out", () => {
+  let s = F.flag(F.flag(base, "t1", "a"), "t1", "b");
+  s = { ...F.flag(s, "t2", "a"), seen: { t1: 1, t2: 2 } };
+  const gone = F.deleteGroup(s, "a");
+  assert.deepEqual(F.tagsOf(gone, "t1"), [B]);
+  assert.equal("t2" in gone.flags, false);
+  assert.equal("t2" in gone.seen, false);
+  assert.equal(gone.seen.t1, 1);
+});
+
+test("pruneFlags keeps lists for live and recent addresses", () => {
+  const DAY = 86400000, now = 30 * DAY;
+  const s = { groups: [A, B], flags: { t1: ["a", "b"], t2: ["a"] }, seen: { t1: now - 6 * DAY, t2: now - 8 * DAY } };
+  const kept = F.pruneFlags(s, ["t9"], now);
+  assert.deepEqual(kept.flags.t1, ["a", "b"]);
+  assert.equal("t2" in kept.flags, false);
+  const same = { groups: [A], flags: { t1: ["a"] }, seen: { t1: now } };
+  assert.equal(F.pruneFlags(same, ["t1"], now + 1000), same, "list shape, nothing to do: same object");
+});

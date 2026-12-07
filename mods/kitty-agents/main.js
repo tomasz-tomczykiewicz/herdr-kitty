@@ -11,7 +11,8 @@ import { settle, isUnread, seenStatus, pruneReadDone } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
 import { assignSlots, addressOf } from "./slots.js";
 import { badgeText } from "./badge.js";
-import { COLORS, hexOf, groupOf, newGroup, flag, renameGroup, recolorGroup, deleteGroup, pruneFlags, migrate } from "./flags.js";
+import { COLORS, hexOf, groupOf, tagsOf, newGroup, flag, renameGroup, recolorGroup, deleteGroup, pruneFlags, migrate } from "./flags.js";
+import { hcName, metaLine as metaText, visibleTags } from "./rowmeta.js";
 import { parentOf, adopt, effectiveParents, pruneParents } from "./parents.js";
 import { placeName, placeTip } from "./place.js";
 
@@ -299,8 +300,17 @@ export default class Agents extends View {
         const now = Date.now() / 1000;
         const picked = shared("kitty.subagent");
         const turns = await this.silentTurns();
-        const silentChanged = JSON.stringify(turns) !== JSON.stringify(shared(SILENT) ?? {});
+        let silentChanged = JSON.stringify(turns) !== JSON.stringify(shared(SILENT) ?? {});
         if (silentChanged) setShared(SILENT, turns);
+        // The terminal each pane shows (`hc attach`, a silent session's): its hc name is line 2's.
+        const owns = {};
+        for (const p of panes()) {
+          const a = p.terminal;
+          if (!a || a.includes("/")) continue;
+          const own = turns[a]?.own ?? (await this.attachedTo(a));
+          if (own && own !== a) owns[a] = own;
+        }
+        if (JSON.stringify(owns) !== JSON.stringify(this.owns ?? {})) { this.owns = owns; silentChanged = true; }
         const next = {};
         for (const a of this.allAgents()) {
           if (a.app !== "claude-code" || a.address.includes("/")) continue;
@@ -439,6 +449,10 @@ export default class Agents extends View {
         : h_flex().id(`am-${item.id}`).h(30).px(8).flex_none().rounded(7).items_center().text_color(t.foreground)
           .hover((el) => el.bg(t.hover)).cursor_pointer()
           .on_click(() => { runItem(item.id, target, api); closeOverlay(props().overlay); })
+          // A tag: ✓ when the agent has it, then its color.
+          .when(item.id.startsWith("tag:"), (el) => el
+            .child(div().w(14).flex_none().text_size(11).text_color(t.foreground).child(item.checked ? "\u2713" : ""))
+            .child(div().size(10).mr(8).flex_none().rounded(5).bg(hexOf(item.color))))
           .child(div().flex_1().min_w(0).truncate().child(item.label))));
   }
 
@@ -490,7 +504,7 @@ export default class Agents extends View {
     closeOverlay(props().overlay);
   }
 
-  // The group dialog (menu.js "Add to new group…" / "Edit <group>…"): name, color, delete.
+  // The tag dialog (menu.js "New tag…" / "Edit <tag>…"): name, color, delete.
   flagDialog(t) {
     const d = props().flagDialog;
     const g = d.group ? groupOf({ ...(shared(FLAGS) ?? {}), flags: { x: d.group } }, "x") : null;
@@ -502,13 +516,13 @@ export default class Agents extends View {
     return v_flex().id("flag-dialog").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
       .w_full().p(16).gap(12).bg(t.popover).text_color(t.foreground)
-      .child(div().text_size(14).font_semibold().child(d.group ? "Edit group" : "New group"))
+      .child(div().text_size(14).font_semibold().child(d.group ? "Edit tag" : "New tag"))
       .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent ?? t.input).bg(t.background).text_size(12.8).text_color(t.foreground))
       .child(h_flex().gap(8).children(COLORS.map((c) => div().id(`fc-${c.id}`).size(20).rounded(10).flex_none().bg(c.hex).cursor_pointer()
         .border_2().border_color(c.id === picked ? t.foreground : c.hex)
         .on_click((_e, cx) => { this.color = c.id; cx.notify(); }))))
       .child(h_flex().gap(8)
-        .when(Boolean(d.group), (el) => el.child(button("fd-delete", "Delete group", "danger", () => {
+        .when(Boolean(d.group), (el) => el.child(button("fd-delete", "Delete tag", "danger", () => {
           setShared(FLAGS, deleteGroup(shared(FLAGS), d.group));
           closeOverlay(props().overlay);
         })))
@@ -554,10 +568,26 @@ export default class Agents extends View {
   subRow(t, s, shown, compact) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
-    const pic = this.cat(k.address, 14, st === "working");
     const on = k.address === shown;
     const un = isUnread(this.unread, k.address);
     const fg = groupOf(this.flags, k.address);
+    const pane = panes().find((p) => p.terminal === k.address);
+    // A child with a pane of its own, or with tags: three lines, as an agent row.
+    const tall = Boolean(pane) || tagsOf(this.flags, k.address).length > 0;
+    const pic = this.cat(k.address, tall ? 18 : 14, st === "working");
+    const at = this.changed[k.address]?.at;
+    const meta = tall ? metaText({ where: placeName(pane?.cwd, home()), name: hcName(this.allTerms, k.address, this.owns?.[k.address]),
+      slot: this.slots?.[k.address], address: k.address, ago: at ? duration(Date.now() - at) : null }) : null;
+    // Tree lines: an elbow at line 1; in a tall row ├ and │ run on to its bottom.
+    const piece = (l) => tall
+      ? v_flex().self_stretch().mt(-10).w(9).mr(4).flex_none() // -10: the row's 6 px top padding, then 4 into the row above
+        .child(div().h(19).flex_none().when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
+          .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6)))
+        .child(div().flex_1().when(l === "├" || l === "│", (el) => el.border_l(1.5).border_color(t.input)))
+      : div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
+        .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
+        .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(6));
+    const name = div().truncate().text_color(on || un ? t.foreground : t.muted).when(un, (el) => el.font_semibold()).child(this.kidLabel(k));
     return h_flex()
       .id(`sub-${k.address}`)
       .relative()
@@ -565,29 +595,49 @@ export default class Agents extends View {
       .pl(39)
       .pr(8)
       .rounded(8)
-      .h(26)
+      .h(tall ? 62 : 26)
       .flex_none()
       .gap(0)
-      .items_center()
+      .when(tall, (el) => el.items_start().pt(6)) // with h 62: ~7 px under line 3, as much air as above line 1
+      .when(!tall, (el) => el.items_center())
       .text_size(12.5)
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
-      .on_click(() => (this.listed.has(k.address) || panes().some((p) => p.terminal === k.address) ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
+      .on_click(() => (this.listed.has(k.address) || pane ? run("pane.focus", { terminal: k.address }) : this.peek(k.address)))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.openAgentMenu(k.address); })
       // Middle click closes a sub-agent that has its own pane; a pane-less helper is left alone.
       .on_mouse_down("middle", (_e, cx) => {
         cx.stop_propagation();
-        const pane = panes().find((p) => p.terminal === k.address);
-        if (pane) run("pane.close", { pane: pane.pane });
+        const p = panes().find((x) => x.terminal === k.address);
+        if (p) run("pane.close", { pane: p.pane });
       })
-      .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
-        .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
-        .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
-      .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
-      .child(div().flex_1().truncate().text_color(on || un ? t.foreground : t.muted).when(un, (el) => el.font_semibold()).child(this.kidLabel(k)))
-      .when(Boolean(fg), (el) => el.child(this.flagChip(fg, `sub-${k.address}`, 90).mr(6)))
-      .when(un, (el) => el.child(div().size(8).mr(6).rounded(4).flex_none().bg(UNREAD)))
-      .child(this.status(t, { status: st }, compact));
+      .children(s.lines.map(piece))
+      .when(Boolean(pic), (el) => el.child(div().mr(8).when(tall, (el) => el.mt(1)).child(pic)))
+      .child(tall
+        ? v_flex().flex_1().min_w(0).gap(1)
+          .child(name)
+          .child(this.infoLine(t, meta, `sub-${k.address}`, pane ? placeTip(pane.cwd, pane.branch, home()) : null))
+          .child(this.tagLine(t, k.address, `sub-${k.address}`))
+        : name.flex_1())
+      .when(un, (el) => el.child(div().size(8).mr(6).rounded(4).flex_none().bg(UNREAD).when(tall, (el) => el.mt(5))))
+      .child(tall ? h_flex().h(18).flex_none().items_center().child(this.status(t, { status: st }, compact)) : this.status(t, { status: st }, compact));
+  }
+
+  // Line 2 of a row: smaller and dim; tip on hover.
+  infoLine(t, text, id, tip) {
+    return div().id(`meta-${id}`).min_w(0).truncate().text_size(11).text_color(t.dim).when(Boolean(tip), (el) => el.tooltip(tip)).child(text ?? "");
+  }
+
+  // Line 3 of a row: the tags as chips (rowmeta.js caps them, +N for the rest); "No tags" without any.
+  tagLine(t, address, id) {
+    const { shown, more } = visibleTags(address ? tagsOf(this.flags, address) : []);
+    // None: a faint "No tags", so the line isn't a blank gap.
+    if (!shown.length) return div().h(15).min_w(0).truncate().text_size(10.5).text_color(t.dim).opacity(0.6).child("No tags");
+    // The chips narrow (each cut with …) before the +N would go: it sits beside them, not among them.
+    return h_flex().h(15).min_w(0).gap(4).items_center()
+      .child(h_flex().flex_1().min_w(0).gap(4).items_center().overflow_hidden()
+        .children(shown.map((g) => this.flagChip(g, `${id}-${g.id}`, 90).flex_shrink(1))))
+      .when(more > 0, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`+${more}`)));
   }
 
   // compact: a ! for blocked where a header already says "Needs you".
@@ -615,6 +665,7 @@ export default class Agents extends View {
     let list = raw.map((a) => (seenStatus(a, keep) === a.status ? a : { ...a, status: "idle" }));
     this.listed = new Map(list.map((a) => [a.address, a.status]));
     const all = terminals();
+    this.allTerms = all; // for subRow's hc names
     // Parents set by hand (parents.js): shown while both live; gone ones are dropped (the write
     // recomputes from the state at that moment).
     const parentState = shared(PARENTS);
@@ -670,12 +721,14 @@ export default class Agents extends View {
       const cur = shared(FLAGS), next = pruneFlags(cur, live, Date.now());
       if (next !== cur) setShared(FLAGS, next);
     });
-    // A flagged row: a bar in the group's color on its left edge, the group's name as a chip.
+    // A tagged row: a bar in its first tag's color on its left edge.
     const flagBar = (g) => div().absolute().left(1).top(10).bottom(10).w(3).rounded(2).bg(hexOf(g.color));
-    // tip: the whole folder and git branch (place.js), on hover.
-    const metaLine = (g, meta, id, tip) => h_flex().min_w(0).gap(5).items_center().text_size(11).text_color(t.dim)
-      .when(Boolean(g), (el) => el.child(this.flagChip(g, id, 110)))
-      .child(div().id(`meta-${id}`).min_w(0).truncate().when(Boolean(tip), (el) => el.tooltip(tip)).child(meta));
+    // Line 2 (rowmeta.js); tip: the whole folder and git branch (place.js), on hover.
+    const metaLine = (meta, id, tip) => this.infoLine(t, meta, id, tip);
+    // Line 3: the tags (empty without any, so every row is as tall).
+    const tagLine = (address, id) => this.tagLine(t, address, id);
+    // The hc name: its own, else the terminal it shows (refreshSubs keeps this.owns).
+    const nameOf = (address) => hcName(all, address, this.owns?.[address]);
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
@@ -761,13 +814,14 @@ export default class Agents extends View {
       const l = x.lead;
       const fg = l.terminal ? groupOf(this.flags, l.terminal) : null;
       const name = title(x.tab, l);
+      const hc = l.terminal ? nameOf(l.terminal) : null;
       const label = /^\d+$/.test(name) ? (l.program?.name || l.mod || "Terminal") : name;
       const on = focused()?.tab === x.tab.id;
-      const meta = [where(l), l.terminal ?? l.mod].filter(Boolean).join(" · ");
+      const meta = metaText({ where: where(l), name: hc, slot: null, address: l.terminal ?? l.mod, ago: null });
       const icon = l.program?.icon
         ? (l.program.tint ? svg(l.program.icon).size(16).text_color(t.muted) : image(l.program.icon).size(16))
         : svg("mods/workspace-chrome/terminal.svg").size(16).text_color(t.muted);
-      return h_flex().id(`loose-${x.tab.id}`).relative().px(8).h(44).flex_none().rounded(8).items_center().gap(10)
+      return h_flex().id(`loose-${x.tab.id}`).relative().px(8).h(60).flex_none().rounded(8).items_center().gap(10)
         .when(on, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click(() => run("pane.focus", { pane: l.pane }))
         .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); run("tab.close", { id: x.tab.id }); })
@@ -776,7 +830,8 @@ export default class Agents extends View {
         .child(div().size(22).flex_none().flex().items_center().justify_center().child(icon))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(on ? t.foreground : t.muted).child(label))
-          .child(metaLine(fg, meta, `loose-${x.tab.id}`, whereTip(l))));
+          .child(metaLine(meta, `loose-${x.tab.id}`, whereTip(l)))
+          .child(tagLine(l.terminal, `loose-${x.tab.id}`)));
     };
     const labels = new Map(everyone.map(a => {
       const tab = tabs.get(a.tab);
@@ -834,19 +889,20 @@ export default class Agents extends View {
           cx.notify();
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
-      // kitty: two lines. The task on top; under it, smaller: the folder it runs in now,
-      // terminal number (vps/t7 for another machine) and time since its last change.
+      // kitty: three lines. The task; under it, smaller: the folder it runs in now, the hc name,
+      // ⌘ slot (else the terminal, vps/t7 for another machine) and time since its last change;
+      // then its tags.
       const p = paneOf.get(a.pane);
       const task = more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
       const un = isUnread(this.unread, a.address);
       const slot = this.slots?.[a.address];
-      const meta = [where(p), slot ? `⌘${slot}` : a.address, when ? duration(now - when) : null].filter(Boolean).join(" \u00b7 ");
+      const meta = metaText({ where: where(p), name: nameOf(a.address), slot, address: a.address, ago: when ? duration(now - when) : null });
       const fg = groupOf(this.flags, a.address);
       return h_flex()
         .id(`ag-${a.address}`)
         .relative()
         .px(8)
-        .h(44)
+        .h(60)
         .flex_none()
         .rounded(8)
         .items_center()
@@ -875,7 +931,8 @@ export default class Agents extends View {
         .when(Boolean(fg) && ownBar, (el) => el.child(flagBar(fg)))
         .child(v_flex().flex_1().min_w(0).gap(1)
           .child(div().truncate().text_color(idle && !un ? t.muted : t.foreground).when(un, (el) => el.font_semibold()).child(task))
-          .child(metaLine(fg, meta, `ag-${a.address}`, whereTip(p))))
+          .child(metaLine(meta, `ag-${a.address}`, whereTip(p)))
+          .child(tagLine(a.address, `ag-${a.address}`)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(this.hovered === a.address, el => el.child(pin))
         .when(un, (el) => el.child(div().size(8).rounded(4).flex_none().bg(UNREAD)))

@@ -26,11 +26,12 @@
   .space .n { margin-left: auto; font-size: 11.5px; color: #2e9a4b; font-weight: 600; }
   .agents { flex: 1; }
   .sec { font-size: 11px; font-weight: 500; padding: 12px 16px 4px; display: flex; gap: 6px; }
-  .row { margin: 0 8px; height: 44px; border-radius: 8px; display: flex; align-items: center; gap: 10px; padding: 0 8px; position: relative; }
+  .row { margin: 0 8px; height: 60px; border-radius: 8px; display: flex; align-items: center; gap: 10px; padding: 0 8px; position: relative; }
   .row.on { background: var(--selected); }
   .row .t { flex: 1; min-width: 0; }
   .row .t div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .row .meta { font-size: 11px; color: var(--dim); display: flex; gap: 5px; align-items: center; }
+  .row .tags { display: flex; gap: 4px; height: 15px; margin-top: 1px; }
   .chip { height: 15px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-weight: 500; color: #202124; display: inline-flex; align-items: center; }
   .bar { position: absolute; left: 1px; width: 3px; border-radius: 2px; }
   .ring { width: 7px; height: 7px; border-radius: 4px; border: 1.5px solid #a9a9ad; margin: 0 3px; flex: none; }
@@ -89,6 +90,7 @@
   .menu div { height: 30px; display: flex; align-items: center; padding: 0 8px; border-radius: 7px; gap: 8px; }
   .menu div.hv { background: var(--hover); }
   .menu hr { border: 0; height: 1px; background: var(--border); margin: 4px; }
+  .menu .ck { width: 14px; margin-right: -8px; font-weight: 400; font-size: 11px; }
   .menu i { width: 10px; height: 10px; border-radius: 5px; display: inline-block; }
 </style>
 </head>
@@ -102,13 +104,13 @@
       <div class="sec" style="color:var(--blocked)">Needs you <span style="color:var(--dim)">1</span></div>
       <div class="row">
         <img class="cat" src="../../mods/kitty-agents/cats/siamese.svg" width="22" height="22">
-        <div class="t"><div>Migrate payments to v3</div><div class="meta">api · ⌘2 · 2m</div></div>
+        <div class="t"><div>Migrate payments to v3</div><div class="meta">api · payments-v3 · ⌘2 · 2m</div><div class="tags" style="font-size:10.5px;color:var(--dim);opacity:.6">No tags</div></div>
         <span class="badge" style="background:#e5534b26;color:#e5534b;font-size:10.5px;font-weight:600">Needs you</span>
       </div>
       <div class="sec" style="color:var(--done)">Done <span style="color:var(--dim)">1</span></div>
       <div class="row">
         <img class="cat" src="../../mods/kitty-agents/cats/ginger-bow.svg" width="22" height="22">
-        <div class="t"><div style="font-weight:600">Release notes 2.4</div><div class="meta"><span class="chip" style="background:#fdd663">Release 2.4</span>docs · ⌘5 · &lt;1m</div></div>
+        <div class="t"><div style="font-weight:600">Release notes 2.4</div><div class="meta">docs · ⌘5 · &lt;1m</div><div class="tags"><span class="chip" style="background:#fdd663">Release 2.4</span></div></div>
         <span class="unread"></span><span class="dot" style="background:var(--done)"></span>
         <span class="bar" style="top:10px;bottom:10px;background:#fdd663"></span>
       </div>
@@ -117,32 +119,32 @@
         <span class="bar" style="top:10px;bottom:5px;background:#fdd663"></span>
         <div class="row on">
           <img class="cat" src="../../mods/kitty-agents/cats/british-hat.svg" width="22" height="22">
-          <div class="t"><div>Add dark mode toggle</div><div class="meta"><span class="chip" style="background:#fdd663">Release 2.4</span>webapp · ⌘1 · 4m</div></div>
+          <div class="t"><div>Add dark mode toggle</div><div class="meta">webapp · dark-mode · ⌘1 · 4m</div><div class="tags"><span class="chip" style="background:#fdd663">Release 2.4</span><span class="chip" style="background:#81c995">UI</span></div></div>
           <span style="color:var(--dim);font-size:11px">⌄</span><span class="spin"></span>
         </div>
         <div class="sub"><span class="l"></span><img class="cat" src="../../mods/kitty-agents/cats/ginger.svg" width="14" height="14" style="margin-right:8px"><span class="x">Explore theme tokens</span><span class="spin" style="width:10px;height:10px"></span></div>
         <div class="sub"><span class="l"></span><span style="color:var(--done);width:11px;margin-right:7px;font-size:11px">✓</span><span class="x">Review the toggle</span><span class="tm">1m</span></div>
       </div>
-      <div class="row">
+      <div class="row"><span class="bar" style="top:10px;bottom:10px;background:#81c995"></span>
         <img class="cat" src="../../mods/kitty-agents/cats/tuxedo.svg" width="22" height="22" onerror="this.src='../../mods/kitty-agents/cats/black.svg'">
-        <div class="t"><div>Fix flaky login test</div><div class="meta">webapp · ⌘3 · 7m</div></div>
+        <div class="t"><div>Fix flaky login test</div><div class="meta">webapp · login-flake · ⌘3 · 7m</div><div class="tags"><span class="chip" style="background:#81c995">UI</span></div></div>
         <span class="spin"></span>
       </div>
       <div class="sec" style="color:var(--dim)">Idle <span>3</span></div>
       <div class="row">
         <img class="cat" src="../../mods/kitty-agents/cats/russianblue.svg" width="22" height="22">
-        <div class="t"><div style="color:var(--muted)">Search API pagination</div><div class="meta"><span class="chip" style="background:#9aa0a6">later</span>api · ⌘4 · 1h</div></div>
+        <div class="t"><div style="color:var(--muted)">Search API pagination</div><div class="meta">api · ⌘4 · 1h</div><div class="tags"><span class="chip" style="background:#9aa0a6">later</span></div></div>
         <span class="ring"></span>
         <span class="bar" style="top:10px;bottom:10px;background:#9aa0a6"></span>
       </div>
       <div class="row">
         <img class="cat" src="../../mods/kitty-agents/cats/persian-bow.svg" width="22" height="22">
-        <div class="t"><div style="color:var(--muted)">Onboarding copy</div><div class="meta">docs · ⌘6 · 3h</div></div>
+        <div class="t"><div style="color:var(--muted)">Onboarding copy</div><div class="meta">docs · ⌘6 · 3h</div><div class="tags" style="font-size:10.5px;color:var(--dim);opacity:.6">No tags</div></div>
         <span class="ring"></span>
       </div>
       <div class="row">
         <span style="width:22px;display:grid;place-items:center;color:var(--muted);font:600 12px Menlo">&gt;_</span>
-        <div class="t"><div style="color:var(--muted)">npm run dev</div><div class="meta">webapp · t9</div></div>
+        <div class="t"><div style="color:var(--muted)">npm run dev</div><div class="meta">webapp · t9</div><div class="tags" style="font-size:10.5px;color:var(--dim);opacity:.6">No tags</div></div>
       </div>
     </div>
     <div class="foot"><span>⚙ Settings</span><span>+ Add machine</span></div>
@@ -210,10 +212,11 @@
     <div class="status"><span>▭ This computer</span><span>⑂ main</span><span>● 6 agents</span><span style="margin-left:auto;color:var(--dim)">⌘⇧P commands</span></div>
   </div>
 
-  <div class="menu" id="menu" style="left:196px;top:395px;display:none">
+  <div class="menu" id="menu" style="left:196px;top:436px;display:none">
     <div>Mark as unread</div><div>Pin to the top</div><hr>
     <div>Rename tab</div><div>New tab</div><div>Close tab</div><hr>
-    <div>Add to new group…</div><div class="hv"><i style="background:#fdd663"></i>Add to Release 2.4</div><div><i style="background:#9aa0a6"></i>Add to later</div><hr>
+    <div><b class="ck"></b><i style="background:#fdd663"></i>Release 2.4</div><div class="hv"><b class="ck"></b><i style="background:#9aa0a6"></i>later</div><div><b class="ck">✓</b><i style="background:#81c995"></i>UI</div>
+    <div>New tag…</div><div>Edit UI…</div><hr>
     <div>Move under…</div>
   </div>
 </div>
@@ -221,7 +224,7 @@
   // ?menu: the right-click menu open on "Fix flaky login test", cropped to the sidebar.
   if (location.search.includes("menu")) {
     document.getElementById("menu").style.display = "block";
-    document.getElementById("win").style.marginTop = "-180px"; // the Agents list, in a 460x580 window
+    document.getElementById("win").style.marginTop = "-252px"; // the Agents list, in a 460x580 window
   }
 </script>
 </body>
