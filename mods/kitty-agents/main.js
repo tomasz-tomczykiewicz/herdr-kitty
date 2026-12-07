@@ -5,6 +5,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { assign, catPath, variantOf } from "./cats.js";
 import { LIST_SCRIPT, parseSubagents, lastText, treeRows } from "./subagents.js";
 import { createAttachResolver } from "./attach.js";
+import { LAST_TURN, transcriptStatus, silentAgent, createSilentProbe } from "./silent.js";
 import { menuItems, runItem, menuHeight } from "./menu.js";
 import { settle, isUnread, seenStatus, pruneReadDone } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
@@ -17,6 +18,10 @@ import { placeName, placeTip } from "./place.js";
 const UNREAD = "#3b82f6";
 const FLAGS = "kitty.agentFlags";
 const PARENTS = "kitty.parents";
+// Claude sessions that report no status (silent.js): terminal → { status, since, own }.
+const SILENT = "kitty.silent";
+// Herdr's agent.focus doesn't know silent ones: their pane, then.
+const focusAgent = (t) => run(shared(SILENT)?.[t] ? "pane.focus" : "agent.focus", { terminal: t });
 import * as fs from "fs/promises";
 import { agents, terminals, panes, focused, spaces, run, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, exec, checking, nextCommand, notify, setBadge, home } from "herdr";
 
@@ -132,6 +137,8 @@ export default class Agents extends View {
     // Claude Code subagents (no terminal of their own), read every 5 s outside the UI thread.
     this.claudeSubs = {}; // agent address → [subagent]
     this.attachedTo = createAttachResolver(exec, terminals);
+    this.silentProbe = createSilentProbe(exec, terminals);
+    this.silentSeen = {}; // terminal → when it was last looked at (ms)
     this.subsKey = "";
     if (!checking()) cx.timer.every(5000, (cx) => this.refreshSubs(cx));
     // Closed Claude agents, for Cmd+Shift+T ("kitty-agents.reopen" in keys.json).
@@ -145,7 +152,7 @@ export default class Agents extends View {
         const m = /^go([1-9])$/.exec(c);
         if (m) {
           const t = addressOf(shared("kitty.slots"), Number(m[1]));
-          if (t) run("agent.focus", { terminal: t });
+          if (t) focusAgent(t);
         }
       }
     });
@@ -243,6 +250,47 @@ export default class Agents extends View {
     run("tab.new", args);
   }
 
+  // agents() plus panes showing a Claude session that reports no status (silent.js).
+  allAgents() {
+    const real = agents();
+    const turns = shared(SILENT);
+    if (!turns || !Object.keys(turns).length) return real;
+    const ps = panes(), sp = spaces(), f = focused()?.terminal, terms = terminals();
+    const extra = [];
+    // Overlays (menus, dialogs) return from init early: no silentSeen there yet.
+    const seen = (this.silentSeen ??= {});
+    for (const [address, turn] of Object.entries(turns)) {
+      if (real.some((a) => a.address === address)) continue;
+      const p = ps.find((x) => x.terminal === address);
+      if (!p) continue;
+      if (f === address) seen[address] = Date.now();
+      const pinned = Boolean(terms.find((k) => k.address === address)?.labels?.["herdr.pinned"]);
+      extra.push({ ...silentAgent(p, sp, turn, seen[address] ?? 0), pinned });
+    }
+    return extra.length ? [...real, ...extra] : real;
+  }
+
+  // Panes not listed as agents that show a silent Claude session: its last turn.
+  async silentTurns() {
+    const listed = new Set(agents().map((a) => a.address));
+    const turns = {};
+    for (const p of panes()) {
+      const t = p.terminal;
+      if (!t || p.status || listed.has(t) || t.includes("/")) continue;
+      const own = await this.silentProbe(t);
+      if (!own) continue;
+      let s = null;
+      try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${own}.json`, "utf8")); } catch { continue; }
+      const tp = s?.input?.transcript_path;
+      if (!tp) continue;
+      let out = "";
+      try { out = (await exec("sh", ["-c", LAST_TURN, "last", tp], { timeout: 5000 })).stdout; } catch { continue; }
+      const turn = transcriptStatus(out);
+      if (turn) turns[t] = { ...turn, own };
+    }
+    return turns;
+  }
+
   refreshSubs(cx) {
     if (this.subsBusy) return;
     this.subsBusy = true;
@@ -250,8 +298,11 @@ export default class Agents extends View {
       try {
         const now = Date.now() / 1000;
         const picked = shared("kitty.subagent");
+        const turns = await this.silentTurns();
+        const silentChanged = JSON.stringify(turns) !== JSON.stringify(shared(SILENT) ?? {});
+        if (silentChanged) setShared(SILENT, turns);
         const next = {};
-        for (const a of agents()) {
+        for (const a of this.allAgents()) {
           if (a.app !== "claude-code" || a.address.includes("/")) continue;
           let s = null;
           try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${a.address}.json`, "utf8")); } catch {
@@ -274,7 +325,7 @@ export default class Agents extends View {
           if (list.length) next[a.address] = list;
         }
         const key = JSON.stringify(next);
-        if (key === this.subsKey) return;
+        if (key === this.subsKey) { if (silentChanged) cx.notify(); return; }
         this.subsKey = key;
         this.claudeSubs = next;
         setShared("kitty.subagents", next);
@@ -302,7 +353,7 @@ export default class Agents extends View {
       .hover((s) => s.bg(t.hover))
       .on_click(() => {
         setShared("kitty.subagent", { parent: sub.parent, id: sub.id });
-        run("agent.focus", { terminal: sub.parent });
+        focusAgent(sub.parent);
         run("layout.select", { stack: "panel-body", child: "session" });
         run("layout.show", { id: "panel" });
       })
@@ -356,7 +407,7 @@ export default class Agents extends View {
       const tab = address.slice(4);
       return { agents: [], tab, space: spaces().find((s) => s.tabs.some((x) => x.id === tab))?.id ?? null };
     }
-    const a = agents().find((x) => x.address === address);
+    const a = this.allAgents().find((x) => x.address === address);
     const k = a ? null : terminals().find((x) => x.address === address);
     const pane = panes().find((p) => p.terminal === address);
     const tab = a?.tab ?? pane?.tab ?? null;
@@ -399,7 +450,7 @@ export default class Agents extends View {
     const tabs = new Map(spaces().flatMap((s) => s.tabs).map((tb) => [tb.id, tb]));
     const all = panes();
     const leads = leadPanes(all);
-    return agents().filter((a) => a.address !== address && !under(a.address)).map((a) => {
+    return this.allAgents().filter((a) => a.address !== address && !under(a.address)).map((a) => {
       const tb = tabs.get(a.tab);
       const name = tb ? title(tb, leads.get(a.tab)) : a.title || "";
       const where = placeName(all.find((p) => p.pane === a.pane)?.cwd, home());
@@ -557,7 +608,7 @@ export default class Agents extends View {
     if (props()?.parentPicker) return this.parentPicker(t);
     const collapsed = narrow();
     // A finished agent marked read (menu.js) reads as idle everywhere here, badge included.
-    const raw = agents();
+    const raw = this.allAgents();
     const readSeen = shared("kitty.readDone") ?? {};
     const keep = pruneReadDone(readSeen, raw);
     if (keep !== readSeen) cx.spawn(async () => setShared("kitty.readDone", keep));

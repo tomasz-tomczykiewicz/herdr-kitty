@@ -8,6 +8,19 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { focused, agents, terminals, shared, setShared, theme, exec, checking, layout, home, appHome } from "herdr";
+
+// agents() plus Claude sessions that report no status, which kitty-agents finds (its
+// silent.js) and shares as "kitty.silent": terminal → { status, since, own }.
+function allAgents() {
+  const real = agents();
+  const silent = shared("kitty.silent");
+  if (!silent) return real;
+  const f = focused()?.terminal;
+  const extra = Object.entries(silent).filter(([a]) => !real.some((x) => x.address === a)).map(([address, t]) => ({
+    address, app: "claude-code", focused: f === address, status: t.status === "done" && f === address ? "idle" : t.status,
+  }));
+  return extra.length ? [...real, ...extra] : real;
+}
 import { createAttachResolver } from "./attach.js";
 import * as fs from "fs/promises";
 import { createScanner, prStatus, ciProgress, ciLabel, THREADS_QUERY, unresolvedThreads } from "./prs.js";
@@ -96,7 +109,7 @@ export default class Session extends View {
 
   target() {
     const f = focused();
-    const list = agents();
+    const list = allAgents();
     const isAgent = (t) => Boolean(t) && list.some((a) => a.address === t);
     const t = isAgent(f?.agent) ? f.agent : isAgent(f?.terminal) ? f.terminal : null;
     if (t) this.terminal = t;
@@ -177,7 +190,7 @@ export default class Session extends View {
 
   // Keeps what this agent's scan found; drops agents that are gone.
   remember(address) {
-    const live = new Set(agents().map((a) => a.address));
+    const live = new Set(allAgents().map((a) => a.address));
     for (const k of Object.keys(this.found)) if (!live.has(k)) delete this.found[k];
     this.found[address] = { prs: this.prs, artifacts: this.artifacts, notion: this.notion, recap: this.recap };
     writeJSON("found", this.found);
@@ -234,7 +247,7 @@ export default class Session extends View {
   hero(t, info, name, s, address) {
     const i = s?.input ?? {};
     const effort = i.effort?.level ?? (typeof i.effort === "string" ? i.effort : null);
-    const status = agents().find((a) => a.address === address)?.status ?? null;
+    const status = allAgents().find((a) => a.address === address)?.status ?? null;
     const st = AGENT[status];
     return h_flex().gap(12).items_center().px(2)
       .when(Boolean(info?.cat), (el) => el.child(div().size(52).flex_none().rounded(14).bg(t.raised).border_1().border_color(t.border)
@@ -358,7 +371,7 @@ export default class Session extends View {
       cx.spawn(async (cx) => this.load(cx));
     }
     const info = (shared("kitty.agents") ?? {})[address] ?? null;
-    const app = agents().find((a) => a.address === address)?.app ?? null;
+    const app = allAgents().find((a) => a.address === address)?.app ?? null;
     const unsupported = !address ? null
       : address.includes("/") ? "Sessions on other machines are not supported yet."
       : app && app !== "claude-code" ? "This is not a Claude Code session." : null;
