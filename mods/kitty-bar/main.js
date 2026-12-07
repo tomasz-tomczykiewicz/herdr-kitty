@@ -37,7 +37,9 @@ export default class Bar extends View {
   // See target.js: the focused agent, else the last one; null: account limits only.
   target() {
     const f = focused();
-    this.terminal = pickTarget({ focusedAgent: f?.agent, focusedTerminal: f?.terminal, list: agents(), last: this.terminal });
+    // Silent Claude sessions (kitty-agents/silent.js) count as agents too.
+    const silent = Object.keys(shared("kitty.silent") ?? {}).map((address) => ({ address }));
+    this.terminal = pickTarget({ focusedAgent: f?.agent, focusedTerminal: f?.terminal, list: [...agents(), ...silent], last: this.terminal });
     return this.terminal;
   }
 
@@ -57,7 +59,9 @@ export default class Bar extends View {
     try {
       let s = null;
       if (t && !t.includes("/")) {
-        try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${t.replace(/\//g, "_")}.json`, "utf8")); } catch { s = null; }
+        // A silent session shown through `hc attach`: the file is the attached terminal's.
+        const own = shared("kitty.silent")?.[t]?.own ?? t;
+        try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${own.replace(/\//g, "_")}.json`, "utf8")); } catch { s = null; }
       }
       if (!s?.input) {
         const other = await this.freshest();

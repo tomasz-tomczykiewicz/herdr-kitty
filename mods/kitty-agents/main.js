@@ -639,7 +639,8 @@ export default class Agents extends View {
     // Dock badge: agents waiting for you, finished unseen, or marked unread (see badge.js).
     const badge = badgeText(list, this.unread);
     if (badge !== this.badge && !checking()) { this.badge = badge; cx.spawn(async () => setBadge(badge)); }
-    const shown = focused()?.agent;
+    // Herdr's focused agent stays on the last one it knows: a silent one's pane wins.
+    const shown = f?.terminal && this.listed.has(f.terminal) ? f.terminal : f?.agent;
     const now = Date.now();
     this.track(list, now);
     // Flags (flags.js): forget ones whose terminal is gone for a week. The write recomputes
@@ -678,6 +679,8 @@ export default class Agents extends View {
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
+    // Everyone, nested ones too, for the other mods (kitty.agents: toasts, the Session panel's cat).
+    const everyone = list;
     list = list.filter((a) => a.pinned || !nested.has(a.address));
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
@@ -775,7 +778,7 @@ export default class Agents extends View {
           .child(div().truncate().text_color(on ? t.foreground : t.muted).child(label))
           .child(metaLine(fg, meta, `loose-${x.tab.id}`, whereTip(l))));
     };
-    const labels = new Map(list.map(a => {
+    const labels = new Map(everyone.map(a => {
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
       return [a.address, tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (a.title || a.program?.name || "")];
@@ -787,8 +790,8 @@ export default class Agents extends View {
     for (const a of list) {
       if (detail.get(a.address) == null && seen[`${a.space_name}\u0000`] > 1) detail.set(a.address, label(a));
     }
-    this.publish(list, label, (a) => where(paneOf.get(a.pane)), cx);
-    this.noteClosed(list, label, cx);
+    this.publish(everyone, label, (a) => where(paneOf.get(a.pane)), cx);
+    this.noteClosed(everyone, label, cx);
 
     // ownBar: false when withKids draws the flag bar along the agent and its sub-agents.
     const row = (a, i, subs = [], ownBar = true) => {

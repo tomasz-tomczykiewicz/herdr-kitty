@@ -111,7 +111,9 @@ export default class Session extends View {
     const f = focused();
     const list = allAgents();
     const isAgent = (t) => Boolean(t) && list.some((a) => a.address === t);
-    const t = isAgent(f?.agent) ? f.agent : isAgent(f?.terminal) ? f.terminal : null;
+    // The focused pane first: Herdr's focused agent stays on the last one it knows, which a
+    // silent Claude session isn't.
+    const t = isAgent(f?.terminal) ? f.terminal : isAgent(f?.agent) ? f.agent : null;
     if (t) this.terminal = t;
     if (!isAgent(this.terminal)) this.terminal = list.find((a) => a.focused)?.address ?? list[0]?.address ?? null;
     return this.terminal;
