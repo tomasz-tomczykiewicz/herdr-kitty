@@ -191,7 +191,7 @@ export default class Session extends View {
 
   async fetchStatuses() {
     const now = Date.now();
-    const ttl = (st) => (st?.state === "merged" || st?.state === "closed" ? PR_TTL_DONE : PR_TTL);
+    const ttl = (st) => (st?.state === "merged" || st?.state === "closed" || st?.missing ? PR_TTL_DONE : PR_TTL);
     const stale = this.prs.filter((p) => !this.status[p.url] || now - this.status[p.url].at > ttl(this.status[p.url]));
     await Promise.all(stale.map(async (p) => {
       try {
@@ -209,7 +209,9 @@ export default class Session extends View {
         }
         this.status[p.url] = st;
       } catch (e) {
-        this.status[p.url] = { error: String(e?.message ?? e), at: now };
+        const error = String(e?.message ?? e);
+        // No such PR in that repo: a guessed one (bare number) is then not shown at all.
+        this.status[p.url] = /could not resolve to a pullrequest|not found/i.test(error) ? { error, missing: true, at: now } : { error, at: now };
       }
     }));
   }
@@ -369,7 +371,10 @@ export default class Session extends View {
     const sub = address ? this.subagent(t, address) : null;
     const note = (text) => div().px(8).py(6).text_size(12).text_color(t.dim).child(text);
 
-    const prSections = [["Created in this session", this.prs.filter((p) => p.created)], ["Mentioned in the conversation", this.prs.filter((p) => !p.created)]]
+    // A bare number whose repo is only a guess shows once GitHub has that PR there.
+    const confirmed = (p) => { const st = this.status[p.url]; return Boolean(st) && !st.error; };
+    const prs = this.prs.filter((p) => !p.guessed || confirmed(p));
+    const prSections = [["Created in this session", prs.filter((p) => p.created)], ["Mentioned in the conversation", prs.filter((p) => !p.created)]]
       .filter(([, list]) => list.length);
     const tiles = s && !s.fresh ? this.tiles(t, s) : null;
 
@@ -397,8 +402,8 @@ export default class Session extends View {
                 .child(this.heading(t, `Notion · ${this.notion.length}`))
                 .children(this.notion.map((n) => this.notionCard(t, n)))))
               .child(v_flex().gap(8).pt(4)
-                .child(this.heading(t, `Pull requests${this.prs.length ? ` · ${this.prs.length}` : ""}`))
-                .when(!this.prs.length, (el) => el.child(note(this.prsReady ? "No PRs mentioned." : "Looking for PRs in the conversation…")))
+                .child(this.heading(t, `Pull requests${prs.length ? ` · ${prs.length}` : ""}`))
+                .when(!prs.length, (el) => el.child(note(this.prsReady ? "No PRs mentioned." : "Looking for PRs in the conversation…")))
                 .children(prSections.map(([title, list]) => v_flex().gap(6)
                   .child(div().px(2).text_size(11).text_color(t.muted).child(`${title} · ${list.length}`))
                   .children(list.map((p) => this.prCard(t, p))))))))));

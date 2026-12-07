@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { homedir } from "node:os";
 
-const { extractPRs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+const { extractPRs: rawExtract } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+// Most tests are about which repo a number gets; `guessed` has its own test (rawExtract).
+const plain = (list) => list.map(({ guessed, ...p }) => p);
+const extractPRs = (...a) => plain(rawExtract(...a));
 
 const user = (content) => JSON.stringify({ type: "user", message: { role: "user", content } });
 const asst = (content) => JSON.stringify({ type: "assistant", message: { role: "assistant", content } });
@@ -40,6 +43,24 @@ test("zwykły wynik narzędzia ignorowany, gh pr create brany", () => {
   assert.deepEqual(got, [u(3, R, true)]);
 });
 
+test("numer bez linku: repo z folderu albo repo sesji to tylko zgadnięcie; z linku i z gh pewne", () => {
+  const got = rawExtract(jsonl(
+    user("PR #12"),
+    toolUse("c", "cd /x/web && ls"),
+    user("pr 320 nie działa"),
+    user("https://github.com/foo/bar/pull/7 i jeszcze PR #7"),
+    toolUse("g", "gh pr view 55 -R acme/mobile"),
+    toolResult("g", "ok"),
+    asst(text("Poprawiłem PR #56")),
+  ), R, { "/x/web": "acme/web" });
+  assert.deepEqual(got.map((p) => [p.number, p.repo, Boolean(p.guessed)]), [
+    [56, "acme/mobile", false],
+    [7, "foo/bar", false],
+    [320, "acme/web", true],
+    [12, R, true],
+  ]);
+});
+
 test("ostatnio wspomniane pierwsze, bez duplikatów", () => {
   const got = extractPRs(jsonl(user("PR #1"), user("PR #2"), asst(text("wracam do PR #1"))), R);
   assert.deepEqual(got, [u(1), u(2)]);
@@ -74,7 +95,7 @@ test("prStatus: stan, CI, review", async () => {
 });
 
 test("numer wiąże się z ostatnio używanym repo (cd / -R / link)", async () => {
-  const { extractPRs, collectDirs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+  const { collectDirs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
   const log = jsonl(
     toolUse("a", "cd /r/mobile && git show origin/main:x"),
     asst(text("Zrobił to PR #515.")),
@@ -88,7 +109,6 @@ test("numer wiąże się z ostatnio używanym repo (cd / -R / link)", async () =
 });
 
 test("nieznany katalog → repo sesji", async () => {
-  const { extractPRs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
   assert.deepEqual(extractPRs(jsonl(toolUse("a", "cd /tmp/x && ls"), user("PR #2")), R, {}), [u(2)]);
 });
 
@@ -111,7 +131,6 @@ test("scanner: dwa kawałki = jeden, stan przechodzi między kawałkami", async 
 });
 
 test("link w zwykłym wyniku narzędzia nie zmienia repo; z gh już tak", async () => {
-  const { extractPRs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
   const readOut = jsonl(toolUse("a", "cat CHANGELOG.md"), toolResult("a", "see https://github.com/flutter/flutter/pull/9999"), user("PR #45"));
   assert.deepEqual(extractPRs(readOut, R), [u(45)]);
   const ghOut = jsonl(toolUse("a", "gh pr list"), toolResult("a", "https://github.com/acme/web/pull/1"), user("PR #45"));
@@ -119,7 +138,6 @@ test("link w zwykłym wyniku narzędzia nie zmienia repo; z gh już tak", async 
 });
 
 test("-R w wiadomości commita nie zmienia repo; w gh tak", async () => {
-  const { extractPRs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
   assert.deepEqual(extractPRs(jsonl(toolUse("a", `git commit -m "use -R other/repo flag"`), user("PR #1")), R), [u(1)]);
   assert.deepEqual(extractPRs(jsonl(toolUse("a", "gh pr checks 3 --repo acme/web"), user("PR #1")), R), [u(1, "acme/web")]);
 });
@@ -144,7 +162,6 @@ test("scanner: stan da się zapisać i wznowić", async () => {
 });
 
 test("powtórzony numer to ten sam PR, nawet po zmianie katalogu", async () => {
-  const { extractPRs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
   const log = jsonl(
     toolUse("a", "cd /r/mobile && ls"),
     asst(text("Wyłączył to PR #515, a dodał PR #336.")),
@@ -157,7 +174,6 @@ test("powtórzony numer to ten sam PR, nawet po zmianie katalogu", async () => {
 });
 
 test("created: PR z gh pr create oznaczony, wspomniane nie", async () => {
-  const { extractPRs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
   const got = extractPRs(jsonl(
     user("zobacz PR #4"),
     toolUse("b", "gh pr create --title x"),
@@ -168,7 +184,7 @@ test("created: PR z gh pr create oznaczony, wspomniane nie", async () => {
 });
 
 test("treść heredoc w komendzie nie ustawia repo ani katalogu", async () => {
-  const { extractPRs, collectDirs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
+  const { collectDirs } = await import(`${homedir()}/.config/herdr-app/mods/kitty-session/prs.js`);
   const cmd = "python3 - <<'EOF'\n# docs: gh pr view 1 -R owner/repo; cd /x/y\nprint(1)\nEOF";
   const log = jsonl(toolUse("a", cmd), user("PR #515"));
   assert.deepEqual(extractPRs(log, R), [u(515)]);

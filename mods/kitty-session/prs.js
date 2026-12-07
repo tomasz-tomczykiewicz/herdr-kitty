@@ -236,27 +236,33 @@ export function createScanner(state = null) {
     },
     feed(text) { for (const raw of String(text ?? "").split("\n")) line(raw); },
     dirs() { return [...dirs]; },
-    // → [{repo, number, url, created}], most recently mentioned first, each once;
-    // created: the session opened it (`gh pr create`).
+    // → [{repo, number, url, created, guessed?}], most recently mentioned first, each once;
+    // created: the session opened it (`gh pr create`). guessed: a bare number whose repo
+    // comes only from a folder the session worked in or from the session's own repo, so
+    // it may belong to another repo; a link or a gh command names the repo for sure.
     prs(defaultRepo, dirRepos = {}) {
       const repoAt = (i) => {
         for (let k = i; k >= 0; k--) {
           const h = hints[k];
-          const r = h.repo ?? (Object.prototype.hasOwnProperty.call(dirRepos, h.dir) ? dirRepos[h.dir] : null);
-          if (r) return r;
+          if (h.repo) return { repo: h.repo, guessed: false };
+          const r = Object.prototype.hasOwnProperty.call(dirRepos, h.dir) ? dirRepos[h.dir] : null;
+          if (r) return { repo: r, guessed: true };
         }
-        return defaultRepo ?? null;
+        return defaultRepo ? { repo: defaultRepo, guessed: true } : null;
       };
       const seen = new Map(); // url → entry; re-inserted on each mention, so the last mention wins the order
       const byNumber = new Map(); // a number already talked about means the same PR again
       for (const m of mentions) {
-        const repo = m.repo ?? byNumber.get(m.n) ?? repoAt(m.hint);
-        if (repo && !byNumber.has(m.n)) byNumber.set(m.n, repo);
-        if (!repo) continue;
-        const url = `https://github.com/${repo}/pull/${m.n}`;
-        const created = Boolean(m.created || seen.get(url)?.created);
+        const at = m.repo ? { repo: m.repo, guessed: false } : byNumber.get(m.n) ?? repoAt(m.hint);
+        if (!at) continue;
+        if (!byNumber.has(m.n) || (byNumber.get(m.n).guessed && !at.guessed && byNumber.get(m.n).repo === at.repo)) byNumber.set(m.n, at);
+        const url = `https://github.com/${at.repo}/pull/${m.n}`;
+        const before = seen.get(url);
+        const created = Boolean(m.created || before?.created);
+        // Sure once any mention named its repo.
+        const guessed = at.guessed && (before ? Boolean(before.guessed) : true);
         seen.delete(url);
-        seen.set(url, { repo, number: m.n, url, created });
+        seen.set(url, guessed ? { repo: at.repo, number: m.n, url, created, guessed: true } : { repo: at.repo, number: m.n, url, created });
       }
       return [...seen.values()].reverse();
     },
