@@ -59,8 +59,9 @@ export default class Bar extends View {
     try {
       let s = null;
       if (t && !t.includes("/")) {
-        // A silent session shown through `hc attach`: the file is the attached terminal's.
-        const own = shared("kitty.silent")?.[t]?.own ?? t;
+        // An `hc attach` pane (silent or not) shows another terminal: the file is that one's
+        // (kitty-agents shares the map as kitty.owns).
+        const own = shared("kitty.owns")?.[t] ?? shared("kitty.silent")?.[t]?.own ?? t;
         try { s = JSON.parse(await fs.readFile(`${SESSIONS}/${own.replace(/\//g, "_")}.json`, "utf8")); } catch { s = null; }
       }
       if (!s?.input) {

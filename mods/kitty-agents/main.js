@@ -310,7 +310,11 @@ export default class Agents extends View {
           const own = turns[a]?.own ?? (await this.attachedTo(a));
           if (own && own !== a) owns[a] = own;
         }
-        if (JSON.stringify(owns) !== JSON.stringify(this.owns ?? {})) { this.owns = owns; silentChanged = true; }
+        if (JSON.stringify(owns) !== JSON.stringify(this.owns ?? {})) {
+          this.owns = owns; silentChanged = true;
+          // For the bar: whose session file a pane's numbers come from.
+          setShared("kitty.owns", owns);
+        }
         const next = {};
         for (const a of this.allAgents()) {
           if (a.app !== "claude-code" || a.address.includes("/")) continue;
