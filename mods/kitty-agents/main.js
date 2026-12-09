@@ -378,7 +378,8 @@ export default class Agents extends View {
       .child(sub.running
         ? svg("mods/workspace-chrome/spinner.svg").size(11).mr(7).flex_none().text_color(t.working).spin(900)
         : div().w(11).mr(7).flex_none().text_size(11).text_color(sub.killed ? t.dim : t.done).child(sub.killed ? "✗" : "✓"))
-      .child(div().flex_1().min_w(0).truncate().text_color(sub.running ? t.foreground : t.muted).child(sub.description))
+      // A helper, not an agent: smaller and dimmer than the rows with a terminal.
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(sub.running ? t.muted : t.dim).child(sub.description))
       .when(Boolean(time), (el) => el.child(div().flex_none().ml(6).text_size(11).text_color(t.dim).child(time)));
   }
 
