@@ -127,9 +127,21 @@ test("LIST_SCRIPT: rest gdy transkrypt kończy się turą agenta, nie gdy przysz
   write("r1", [user("go"), blob, said("end_turn")]);
   write("r2", [user("go"), said("end_turn"), user("jeszcze raz")]);
   write("r3", [user("go"), said("tool_use")]);
+  // Stopped by TaskStop (or Esc): Claude Code writes this as the agent's last message.
+  write("r4", [user("go"), said("tool_use"), user([{ type: "text", text: "[Request interrupted by user]" }])]);
   const out = execFileSync("sh", ["-c", LIST_SCRIPT, "list", dir], { encoding: "utf8" });
   const ends = Object.fromEntries(out.trim().split("\n").map((l) => l.split("\t")).map((p) => [p[0], p[4]]));
-  assert.deepEqual(ends, { r1: "rest", r2: "", r3: "" });
+  assert.deepEqual(ends, { r1: "rest", r2: "", r3: "", r4: "stop" });
+});
+
+test("przerwany subagent (stop) to zatrzymany od ostatniego zapisu, nie działający", () => {
+  const out = [
+    line("s1", NOW - 600, NOW - 120, "", meta({ description: "Fix tests" }), "stop"),
+    line("s2", NOW - 900, NOW - 700, "", meta({ description: "Dawno" }), "stop"),
+  ].join("\n");
+  const got = parseSubagents(out, NOW);
+  assert.deepEqual(got.map((s) => [s.id, s.running, s.killed]), [["s1", false, true]]);
+  assert.equal(got[0].finishedAt, NOW - 120);
 });
 
 test("treeRows puts each Herdr child's Claude subagents right under it, one level deeper", () => {

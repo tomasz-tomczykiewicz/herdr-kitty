@@ -5,6 +5,7 @@
 // For folder $1, one line per subagent: id, meta mtime, jsonl mtime, first timestamp, rest, meta JSON.
 // rest: "rest" when its newest message is its own finished turn (end_turn). A teammate
 // (taskKind in_process_teammate) never gets meta.finished: it waits for mail after each turn.
+// "stop" when it is "[Request interrupted by user]": stopped (TaskStop, Esc), meta not finished.
 // With the parent transcript as $2, first a "KILLED <iso>" line: Claude Code's latest
 // agents_killed (it names no agents: it stops every one running then).
 export const LIST_SCRIPT = `d="$1"; [ -d "$d" ] || exit 0
@@ -18,7 +19,8 @@ for m in "$d"/agent-*.meta.json; do
   mm=$(stat -f %m "$m" 2>/dev/null || echo 0); jm=$(stat -f %m "$j" 2>/dev/null || echo 0)
   st=$(head -c 4000 "$j" 2>/dev/null | grep -o '"timestamp":"[^"]*"' | head -1 | cut -d'"' -f4)
   l=$(tail -c 400000 "$j" 2>/dev/null | grep -E '"type":"(user|assistant)"' | tail -1); r=
-  case "$l" in *'"type":"assistant"'*) case "$l" in *'"stop_reason":"end_turn"'*) r=rest;; esac;; esac
+  case "$l" in *'"type":"assistant"'*) case "$l" in *'"stop_reason":"end_turn"'*) r=rest;; esac;;
+    *'"type":"user"'*) case "$l" in *'[Request interrupted by user'*) r=stop;; esac;; esac
   printf '%s\\t%s\\t%s\\t%s\\t%s\\t' "$id" "$mm" "$jm" "$st" "$r"; tr -d '\\n' < "$m"; echo
 done`;
 
@@ -40,12 +42,13 @@ export function parseSubagents(stdout, nowSec) {
     try { meta = JSON.parse(parts.slice(5).join("\t")); } catch { continue; }
     if (!meta || typeof meta !== "object") continue;
     const activity = Math.max(Number(jsonlM) || 0, Number(metaM) || 0);
-    // Not finished, but quiet since a later agents_killed: it was stopped then.
-    const killed = meta.finished !== true && Number.isFinite(killedAt) && activity <= killedAt;
+    // Not finished, but interrupted, or quiet since a later agents_killed: it was stopped then.
+    const stopped = meta.finished !== true && rest === "stop";
+    const killed = stopped || (meta.finished !== true && Number.isFinite(killedAt) && activity <= killedAt);
     // Its turn ended and no new message came: done (a teammate waiting), since its last write.
     const resting = meta.finished !== true && !killed && rest === "rest";
     const running = meta.finished !== true && !killed && !resting;
-    const finishedAt = running ? null : killed ? killedAt : resting ? activity : Number(metaM) || 0;
+    const finishedAt = running ? null : stopped ? activity : killed ? killedAt : resting ? activity : Number(metaM) || 0;
     if (!running && nowSec - finishedAt > DONE_FOR) continue;
     if (running && nowSec - activity > STALE) continue;
     const started = start ? Date.parse(start) / 1000 : null;
