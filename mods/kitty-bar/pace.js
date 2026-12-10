@@ -21,3 +21,27 @@ export function pace(used, resetsAt, windowSec, nowSec) {
     : "warn";
   return { level, projected, ahead, elapsed };
 }
+
+// Seconds of Monday–Friday (local time) between two epoch-second instants.
+export function weekdaySeconds(from, to) {
+  let sum = 0;
+  for (let a = from; a < to;) {
+    const d = new Date(a * 1000);
+    const next = Math.min(to, new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() / 1000);
+    if (d.getDay() >= 1 && d.getDay() <= 5) sum += next - a;
+    a = next;
+  }
+  return sum;
+}
+
+// The week's pace with weekends left out: how much of the window's work days are gone,
+// and where usage lands at reset at that pace. → { elapsed: 0..1, projected } (projected null
+// before the first work day), or null without a reset.
+export function weekdayPace(used, resetsAt, nowSec) {
+  if (!Number.isFinite(resetsAt) || resetsAt <= 0) return null;
+  const start = resetsAt - WEEK;
+  const total = weekdaySeconds(start, resetsAt);
+  const passed = weekdaySeconds(start, Math.min(Math.max(nowSec, start), resetsAt));
+  const elapsed = total > 0 ? passed / total : 1;
+  return { elapsed, projected: passed > 0 ? used / elapsed : null };
+}
