@@ -34,6 +34,8 @@ const PR_TTL_DONE = 30 * 60000; // merged/closed PRs rarely change
 // stopped (state per transcript), and hands back only the PR-related bits.
 const SCAN_CLI = `${appHome()}/mods/kitty-session/scan-cli.mjs`;
 const SCAN_STATE = `${HOME}/.cache/kitty-herdr/scan`;
+// Bump when prs.js reads a transcript differently: saved scans of the old rules are not reused.
+const SCAN_V = 2;
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -162,7 +164,7 @@ export default class Session extends View {
     if (!path) { this.prs = []; return; }
     if (this.scanned[path] !== s.at || !this.scanners[path]) {
       try {
-        const state = `${SCAN_STATE}/${path.split("/").pop().replace(/[^\w.-]/g, "_")}.json`;
+        const state = `${SCAN_STATE}/v${SCAN_V}-${path.split("/").pop().replace(/[^\w.-]/g, "_")}.json`;
         const r = await exec("node", [SCAN_CLI, path, state], { timeout: 60000 });
         if (r.code !== 0) throw new Error(r.stderr);
         this.scanners[path] = createScanner(JSON.parse(r.stdout).state);

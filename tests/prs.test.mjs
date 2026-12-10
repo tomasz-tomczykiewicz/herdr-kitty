@@ -25,6 +25,11 @@ test("PR #12, PR 12, PR-a #13, pull request #14 z repo sesji", () => {
   assert.deepEqual(got.map((p) => p.number).sort(), [12, 13, 14, 15]);
 });
 
+test("etap planu bez # (PR 1, PR 2/3, ## PR 2 —) ignorowany; PR #1 i PR 15 liczone", () => {
+  const got = extractPRs(jsonl(asst(text("Potem otwieram PR 1.\n## PR 2 — deletion\nPR 2/3 później")), user("PR #1 i PR 15")), R);
+  assert.deepEqual(got.map((p) => p.number).sort((a, b) => a - b), [1, 15]);
+});
+
 test("gołe #12 i PR-02 ignorowane", () => {
   assert.deepEqual(extractPRs(jsonl(user("krok #12, temat PR-02 Jutro")), R), []);
 });
@@ -101,7 +106,7 @@ test("numer wiąże się z ostatnio używanym repo (cd / -R / link)", async () =
     asst(text("Zrobił to PR #515.")),
     toolUse("b", "gh pr view 7 -R acme/web"),
     asst(text("PR #7 jest ok")),
-    user("a link https://github.com/acme/api/pull/3 i PR 4"),
+    user("a link https://github.com/acme/api/pull/3 i PR #4"),
   );
   assert.deepEqual(collectDirs(log), ["/r/mobile"]);
   const got = extractPRs(log, R, { "/r/mobile": "acme/mobile" });

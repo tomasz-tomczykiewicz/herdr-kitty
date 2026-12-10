@@ -5,7 +5,8 @@
 
 const URL_RE = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 // "PR #12", "PR 12", "PR-a #12", "PR-ze 12", "pull request #12" — not "PR-02", not a bare "#12".
-const NUM_RE = /\b(?:PR(?:-[a-ząćęłńóśźż]+)?|pull request)(?:\s+#?|\s*#)(\d+)\b/gi;
+// Without "#", a one-digit number is a plan's stage ("PR 1", "PR 2/3"), not a GitHub PR.
+const NUM_RE = /\b(?:PR(?:-[a-ząćęłńóśźż]+)?|pull request)(?:\s*(#)|\s+)(\d+)\b/gi;
 
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -128,7 +129,7 @@ export function createScanner(state = null) {
   const scan = (text, count, numbers, hintLinks, created = false) => {
     const hits = [];
     for (const m of text.matchAll(URL_RE)) hits.push([m.index, m[1], Number(m[2])]);
-    if (numbers) for (const m of text.matchAll(NUM_RE)) hits.push([m.index, null, Number(m[1])]);
+    if (numbers) for (const m of text.matchAll(NUM_RE)) if (m[1] || m[2].length > 1) hits.push([m.index, null, Number(m[2])]);
     for (const [, repo, n] of hits.sort((a, b) => a[0] - b[0])) {
       if (repo) {
         if (hintLinks) hints.push({ repo });
