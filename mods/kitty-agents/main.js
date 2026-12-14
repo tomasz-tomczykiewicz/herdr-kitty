@@ -4,6 +4,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { assign, catPath, variantOf } from "./cats.js";
 import { LIST_SCRIPT, parseSubagents, lastText, treeRows } from "./subagents.js";
+import { CUSTOM_TITLE_SCRIPT, customTitle, renameTo } from "./rename.js";
 import { createAttachResolver } from "./attach.js";
 import { LAST_TURN, transcriptStatus, silentAgent, createSilentProbe } from "./silent.js";
 import { menuItems, runItem, menuHeight } from "./menu.js";
@@ -292,6 +293,27 @@ export default class Agents extends View {
     return turns;
   }
 
+  // A Claude Code /rename shows on the row: the agent's named tab takes the new name, once
+  // per /rename (renaming the tab by hand afterwards sticks). Read only while the terminal's
+  // title and the tab's name differ.
+  async carryRename(a, tp, tabsById, panesNow) {
+    const tab = tabsById.get(a.tab);
+    const live = clean(panesNow.find((p) => p.terminal === a.address)?.title);
+    if (!tab?.named || !live || live === tab.name) return;
+    // A tab with several agents already shows each one's own title.
+    if (this.allAgents().filter((x) => x.tab === a.tab).length > 1) return;
+    const key = `${tp}\u0000${live}`;
+    if (this.renameChecked?.[a.address] === key) return;
+    let custom = null;
+    try { custom = customTitle((await exec("sh", ["-c", CUSTOM_TITLE_SCRIPT, "title", tp], { timeout: 10000 })).stdout); } catch { return; }
+    (this.renameChecked ??= {})[a.address] = key;
+    const applied = shared("kitty.renamed") ?? {};
+    const name = renameTo({ tab, live, custom, applied: applied[a.address] });
+    if (!name) return;
+    run("tab.rename", { id: tab.id, name });
+    setShared("kitty.renamed", { ...applied, [a.address]: name });
+  }
+
   refreshSubs(cx) {
     if (this.subsBusy) return;
     this.subsBusy = true;
@@ -316,6 +338,8 @@ export default class Agents extends View {
           setShared("kitty.owns", owns);
         }
         const next = {};
+        const tabsById = new Map(spaces().flatMap((sp) => sp.tabs).map((tb) => [tb.id, tb]));
+        const panesNow = panes();
         for (const a of this.allAgents()) {
           if (a.app !== "claude-code" || a.address.includes("/")) continue;
           let s = null;
@@ -327,6 +351,7 @@ export default class Agents extends View {
           }
           const tp = s?.input?.transcript_path;
           if (!tp) continue;
+          await this.carryRename(a, tp, tabsById, panesNow);
           const dir = tp.replace(/\.jsonl$/, "") + "/subagents";
           let out = "";
           try { out = (await exec("sh", ["-c", LIST_SCRIPT, "list", dir, tp], { timeout: 10000 })).stdout; } catch { continue; }
