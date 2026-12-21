@@ -35,7 +35,7 @@ export function textOn(hex) {
 }
 
 // A tag as read: its emoji, if any, before its name.
-export const tagLabel = (g) => (g?.emoji ? `${g.emoji} ${g.name}` : g?.name ?? "");
+export const tagLabel = (g) => [g?.emoji, g?.name].filter(Boolean).join(" ");
 
 const KEEP = 7 * 24 * 3600 * 1000; // a flag whose terminal is gone this long is dropped
 const SEEN_EVERY = 3600 * 1000; // how stale `seen` may get before a write refreshes it
@@ -70,7 +70,7 @@ export function newGroup(state, name, now) {
   const used = new Set(s.groups.map((g) => g.color));
   const color = (COLORS.find((c) => !used.has(c.id)) ?? COLORS[s.groups.length % COLORS.length]).id;
   const groupId = `f${now}`;
-  return { state: { ...s, groups: [...s.groups, { id: groupId, name: String(name ?? "").trim() || "Group", color }] }, groupId };
+  return { state: { ...s, groups: [...s.groups, { id: groupId, name: String(name ?? "").trim(), color }] }, groupId };
 }
 
 export function flag(state, address, groupId) {
@@ -100,9 +100,9 @@ const editGroup = (state, groupId, change) => {
   return { ...s, groups: s.groups.map((g) => (g.id === groupId ? { ...g, ...change } : g)) };
 };
 
+// A blank name leaves the tag nameless: its chip shows just its color (and emoji).
 export function renameGroup(state, groupId, name) {
-  const n = String(name ?? "").trim();
-  return n ? editGroup(state, groupId, { name: n }) : state;
+  return editGroup(state, groupId, { name: String(name ?? "").trim() });
 }
 
 // colorId: a palette id, or a color as typed (hexColor).
@@ -168,7 +168,7 @@ export function migrate(tabGroups, membersOf, now) {
       if (!g || typeof g.id !== "string") continue;
       const id = `f${now}-${n++}`;
       ids.set(g.id, id);
-      groups.push({ id, name: String(g.name ?? "").trim() || "Group", color: validColor(g.color) ? g.color : COLORS[0].id });
+      groups.push({ id, name: String(g.name ?? "").trim(), color: validColor(g.color) ? g.color : COLORS[0].id });
     }
     for (const [tabId, groupId] of Object.entries(obj(sp?.tabs))) {
       const id = ids.get(groupId);

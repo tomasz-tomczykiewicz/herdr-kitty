@@ -138,3 +138,8 @@ test("tab bar and agents sidebar both use the shared menu", () => {
     assert.match(src, /runItem\(/, `${mod} must run menu items with runItem()`);
   }
 });
+
+test("a tag without a name or emoji reads as 'Unnamed tag' in the menu (its chip stays empty)", () => {
+  const noName = { ...FLAGS, groups: [{ ...FLAGS.groups[0], name: "" }, FLAGS.groups[1]], flags: { t1: ["f1"] } };
+  assert.deepEqual(labels(menuItems(one, {}, {}, noName)).slice(6), ["—", "Unnamed tag", "Billing", "New tag…", "Edit unnamed tag…"]);
+});

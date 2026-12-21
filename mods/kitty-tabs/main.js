@@ -25,7 +25,7 @@ const tabStatus = (tab) => {
   const unread = shared("kitty.unread") ?? {};
   return panes().some((p) => p.tab === tab.id && isUnread(unread, p.terminal)) ? "unread" : st;
 };
-const groupName = (g) => g?.name || "Group";
+const groupName = (g) => g?.name || "";
 // Dark text reads on all of Chrome's light group colors.
 const ON_COLOR = "#202124";
 
@@ -172,7 +172,7 @@ export default class Tabs extends View {
         this.openNameEditor(space, r.groupId);
         close();
       }))
-      .children(others.map((g) => this.menuItem(t, `tm-add-${g.id}`, `Add to ${groupName(g)}`, () => {
+      .children(others.map((g) => this.menuItem(t, `tm-add-${g.id}`, groupName(g) ? `Add to ${groupName(g)}` : "Add to group", () => {
         const next = addToGroup(state, space, tab, g.id);
         setShared(GROUPS, next);
         this.moveNextToGroup(next, space, tab);
@@ -338,7 +338,7 @@ export default class Tabs extends View {
       const n = shown.filter((x) => spaceGroups.tabs[x.id] === g.id).length;
       return div().absolute().left(left).top(top).child(h_flex().h(22).px(8).gap(5).rounded(6).items_center()
         .bg(hexOf(g.color)).text_color(ON_COLOR).text_size(12).font_semibold().shadow_lg()
-        .child(div().max_w(140).truncate().child(g.name || "Group"))
+        .when(Boolean(g.name), el => el.child(div().max_w(140).truncate().child(g.name)))
         .child(div().text_size(11).opacity(0.75).child(`${n} ${n === 1 ? "tab" : "tabs"}`)));
     };
     // pos: place among the bar's items (for scrolling and drop lines).

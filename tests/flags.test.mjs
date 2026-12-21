@@ -51,7 +51,7 @@ test("a flag pointing at a deleted group reads as unflagged", () => {
 test("rename, recolor, delete", () => {
   const { state, groupId } = withCV();
   assert.equal(F.groupOf(F.renameGroup(state, groupId, "Resume"), "t1").name, "Resume");
-  assert.equal(F.groupOf(F.renameGroup(state, groupId, "  "), "t1").name, "CV", "blank name: unchanged");
+  assert.equal(F.groupOf(F.renameGroup(state, groupId, "  "), "t1").name, "", "blank name: the tag has no name");
   assert.equal(F.groupOf(F.recolorGroup(state, groupId, "red"), "t1").color, "red");
   assert.equal(F.recolorGroup(state, groupId, "plaid"), state);
   const gone = F.deleteGroup(state, groupId);
@@ -93,7 +93,7 @@ test("migrate: one flag group per tab group, members flagged", () => {
   assert.equal(cv.color, "red");
   assert.notEqual(cv.id, "g1", "fresh id");
   assert.equal(F.groupOf(s, "t3").id, cv.id);
-  assert.equal(F.groupOf(s, "t9").name, "Group");
+  assert.equal(F.groupOf(s, "t9").name, "", "a nameless tab group stays nameless");
   assert.deepEqual(F.migrate(null, () => [], 1), { groups: [], flags: {}, seen: {} });
 });
 
@@ -207,4 +207,15 @@ test("pickers: HSL colors, rows of 12, every swatch a color the tag can keep", a
   assert.equal(P.EMOJI.length % 12, 0);
   assert.equal(P.EMOJI[0], "");
   assert.equal(new Set(P.EMOJI).size, P.EMOJI.length);
+});
+
+test("a tag without a name: no placeholder, just its emoji (or nothing)", () => {
+  const { state, groupId } = F.newGroup(null, "  ", 1000);
+  assert.equal(state.groups[0].name, "");
+  assert.equal(F.tagLabel(state.groups[0]), "");
+  assert.equal(F.tagLabel({ ...state.groups[0], emoji: "🔥" }), "🔥");
+  assert.equal(F.tagLabel({ name: "CV", emoji: "🔥" }), "🔥 CV");
+  const m = F.migrate({ s1: { groups: [{ id: "g1", name: "", color: "blue" }], tabs: {} } }, () => [], 5);
+  assert.equal(m.groups[0].name, "");
+  assert.ok(groupId);
 });

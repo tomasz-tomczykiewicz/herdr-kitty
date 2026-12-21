@@ -36,9 +36,9 @@ export function menuItems(target, unreadState, readDoneState, flagsState, parent
   const groups = Array.isArray(flagsState?.groups) ? flagsState.groups.filter((g) => g && typeof g.id === "string") : [];
   const flags = address
     ? [
-        ...groups.map((g) => ({ id: `tag:${g.id}`, label: tagLabel(g), checked: mine.some((m) => m.id === g.id), color: g.color })),
+        ...groups.map((g) => ({ id: `tag:${g.id}`, label: tagLabel(g) || "Unnamed tag", checked: mine.some((m) => m.id === g.id), color: g.color })),
         { id: "flag-new", label: "New tag\u2026" },
-        ...mine.map((g) => ({ id: `flag-edit:${g.id}`, label: `Edit ${tagLabel(g)}\u2026` })),
+        ...mine.map((g) => ({ id: `flag-edit:${g.id}`, label: `Edit ${tagLabel(g) || "unnamed tag"}\u2026` })),
       ]
     : [];
   const who = parentsState === undefined ? null : flagAddress(target);

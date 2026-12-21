@@ -626,8 +626,9 @@ export default class Agents extends View {
   // A group's name as a chip: cut with … past `max` px, the whole name on hover.
   flagChip(g, id, max) {
     const bg = hexOf(g.color);
-    return div().id(`chip-${id}`).flex_none().max_w(max).min_w(0).h(15).px(5).rounded(4).bg(bg)
-      .text_size(10.5).font_medium().text_color(textOn(bg)).flex().items_center().tooltip(tagLabel(g))
+    // A nameless tag without emoji: a plain colored chip.
+    return div().id(`chip-${id}`).flex_none().max_w(max).min_w(14).h(15).px(5).rounded(4).bg(bg)
+      .text_size(10.5).font_medium().text_color(textOn(bg)).flex().items_center().tooltip(tagLabel(g) || "Unnamed tag")
       .child(div().min_w(0).truncate().child(tagLabel(g)));
   }
 
