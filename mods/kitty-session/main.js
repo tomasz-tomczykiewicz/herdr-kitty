@@ -23,7 +23,7 @@ function allAgents() {
 }
 import { createAttachResolver } from "./attach.js";
 import * as fs from "fs/promises";
-import { createScanner, prStatus, ciProgress, ciLabel, THREADS_QUERY, unresolvedThreads } from "./prs.js";
+import { createScanner, prStatus, ciProgress, ciLabel, THREADS_QUERY, unresolvedThreads, ISSUE_QUERY, issueStatus } from "./prs.js";
 import { newSession } from "./limits.js";
 
 const HOME = home();
@@ -57,6 +57,7 @@ const MAX_PRS = 15;
 // Pills: [label, color]. Colors read on light and dark themes (tinted background + colored text).
 const STATE = { open: ["Open", "#3fb950"], draft: ["Draft", "#8b949e"], merged: ["Merged", "#a371f7"], closed: ["Closed", "#f85149"] };
 const CI = { pass: ["CI ✓", "#3fb950"], fail: ["CI ✗", "#f85149"], pending: ["CI …", "#d29922"] };
+const ISSUE = { open: ["Open", "#3fb950"], closed: ["Closed", "#a371f7"], not_planned: ["Not planned", "#8b949e"] };
 const REVIEW = { approved: ["✔ approved", "#3fb950"], changes: ["✏️ changes", "#d29922"], required: ["👀 review", "#58a6ff"] };
 // A Notion status's pill color, from common workflow words (English or Polish); grey otherwise.
 function statusColor(status) {
@@ -96,10 +97,12 @@ export default class Session extends View {
     this.session = null;
     this.missing = false;
     this.prs = [];
+    this.issues = [];
+    this.issueState = readJSON("issueStatus"); // url → { title, state, projects, at } | { error, missing?, at }
     this.status = readJSON("prStatus"); // url → { title, state, ci, review, at } | { error, at }
-    // What each agent's conversation turned up (PRs, artifacts, Notion, recap), kept across
+    // What each agent's conversation turned up (PRs, issues, artifacts, Notion, recap), kept across
     // restarts: a switch shows it at once and the scan only adds what's new.
-    this.found = readJSON("found"); // address → { prs, artifacts, notion, recap }
+    this.found = readJSON("found"); // address → { prs, issues, artifacts, notion, recap }
     this.scanned = {}; // transcript path → status line `at` it was scanned for
     this.scanners = {}; // transcript path → scanner
     this.dirRepos = {}; // folder the session cd'd into → "owner/repo" | null
@@ -141,7 +144,7 @@ export default class Session extends View {
           if (f) other = JSON.parse(await fs.readFile(`${SESSIONS}/${f}`, "utf8"));
         } catch { other = null; }
         if (t !== this.loadedFor) return;
-        this.session = newSession(other, Date.now() / 1000); this.missing = false; this.prs = []; this.prsReady = true;
+        this.session = newSession(other, Date.now() / 1000); this.missing = false; this.prs = []; this.issues = []; this.prsReady = true;
         return;
       }
       this.session = s; this.missing = false;
@@ -150,7 +153,7 @@ export default class Session extends View {
       if (t !== this.loadedFor) return;
       this.prsReady = true;
       this.remember(t);
-      await this.fetchStatuses();
+      await Promise.all([this.fetchStatuses(), this.fetchIssues()]);
       this.saveStatuses();
     } finally {
       this.loading = false;
@@ -161,7 +164,7 @@ export default class Session extends View {
   async readPRs(s) {
     const cwd = s.input.cwd ?? s.input.workspace?.current_dir ?? null;
     const path = s.input.transcript_path;
-    if (!path) { this.prs = []; return; }
+    if (!path) { this.prs = []; this.issues = []; return; }
     if (this.scanned[path] !== s.at || !this.scanners[path]) {
       try {
         const state = `${SCAN_STATE}/v${SCAN_V}-${path.split("/").pop().replace(/[^\w.-]/g, "_")}.json`;
@@ -169,7 +172,7 @@ export default class Session extends View {
         if (r.code !== 0) throw new Error(r.stderr);
         this.scanners[path] = createScanner(JSON.parse(r.stdout).state);
         this.scanned[path] = s.at;
-      } catch { if (!this.scanners[path]) { this.prs = []; return; } }
+      } catch { if (!this.scanners[path]) { this.prs = []; this.issues = []; return; } }
     }
     const scan = { scanner: this.scanners[path] };
     this.recap = scan.scanner.recap();
@@ -177,7 +180,9 @@ export default class Session extends View {
     this.notion = scan.scanner.notion().slice(0, 8);
     // The session's own repo and the folders it worked in, from their git remotes (local, no network).
     await this.resolveDirs([...(cwd ? [cwd] : []), ...scan.scanner.dirs()]);
-    this.prs = scan.scanner.prs(cwd ? this.dirRepos[cwd] ?? null : null, this.dirRepos).slice(0, MAX_PRS);
+    const own = cwd ? this.dirRepos[cwd] ?? null : null;
+    this.prs = scan.scanner.prs(own, this.dirRepos).slice(0, MAX_PRS);
+    this.issues = scan.scanner.issues(own, this.dirRepos).slice(0, MAX_PRS);
   }
 
   // Each folder's GitHub repo, from its origin remote (once per folder).
@@ -196,7 +201,7 @@ export default class Session extends View {
   remember(address) {
     const live = new Set(allAgents().map((a) => a.address));
     for (const k of Object.keys(this.found)) if (!live.has(k)) delete this.found[k];
-    this.found[address] = { prs: this.prs, artifacts: this.artifacts, notion: this.notion, recap: this.recap };
+    this.found[address] = { prs: this.prs, issues: this.issues, artifacts: this.artifacts, notion: this.notion, recap: this.recap };
     writeJSON("found", this.found);
   }
 
@@ -204,6 +209,30 @@ export default class Session extends View {
   saveStatuses() {
     const urls = new Set(Object.values(this.found).flatMap((f) => (f?.prs ?? []).map((p) => p.url)));
     writeJSON("prStatus", Object.fromEntries(Object.entries(this.status).filter(([u]) => urls.has(u))));
+    const issues = new Set(Object.values(this.found).flatMap((f) => (f?.issues ?? []).map((i) => i.url)));
+    writeJSON("issueStatus", Object.fromEntries(Object.entries(this.issueState).filter(([u]) => issues.has(u))));
+  }
+
+  // Issues' state and GitHub Project status: one GraphQL call each, kept like PR states.
+  async fetchIssues() {
+    const now = Date.now();
+    const ttl = (st) => (st?.state === "closed" || st?.state === "not_planned" || st?.missing ? PR_TTL_DONE : PR_TTL);
+    const stale = this.issues.filter((i) => !this.issueState[i.url] || now - this.issueState[i.url].at > ttl(this.issueState[i.url]));
+    await Promise.all(stale.map(async (i) => {
+      const [owner, name] = i.repo.split("/");
+      try {
+        const r = await exec("gh", ["api", "graphql", "-f", `query=${ISSUE_QUERY}`, "-F", `o=${owner}`, "-F", `r=${name}`, "-F", `n=${i.number}`], { timeout: 20000 });
+        const st = r.stdout.trim() ? issueStatus(JSON.parse(r.stdout)) : null;
+        if (st) this.issueState[i.url] = { ...st, at: now };
+        else {
+          const error = r.stderr.trim().split("\n")[0] || "gh failed";
+          // No such issue there (or it's a PR): a guessed one is then not shown.
+          this.issueState[i.url] = /could not resolve to an issue|not found/i.test(error + r.stdout) ? { error, missing: true, at: now } : { error, at: now };
+        }
+      } catch (e) {
+        this.issueState[i.url] = { error: String(e?.message ?? e), at: now };
+      }
+    }));
   }
 
   async fetchStatuses() {
@@ -267,7 +296,8 @@ export default class Session extends View {
   tiles(t, s) {
     const c = s.input.cost ?? {};
     const tiles = [];
-    if (c.total_lines_added != null) {
+    // Lines Claude's file edits added and removed this session; nothing to show until it edits a file.
+    if (c.total_lines_added > 0 || c.total_lines_removed > 0) {
       tiles.push(v_flex().flex_1().min_w(0).p(12).rounded(12).bg(t.raised).border_1().border_color(t.border).gap(2)
         .child(h_flex().gap(8).text_size(17).font_semibold()
           .child(div().text_color("#3fb950").child(`+${c.total_lines_added}`))
@@ -299,13 +329,14 @@ export default class Session extends View {
           [a.updated ? `updated ${ago(a.updated)}` : null, "claude.ai"].filter(Boolean).join(" · "))));
   }
 
-  // A Notion page the session created, edited or opened; a click opens it. Under its name: its status, then when.
+  // A Notion page the session created, edited or opened; a click opens it. Dimmed: work moved
+  // to GitHub Issues and Projects, so Notion is only a record of the old tickets. Under its name: its status, then when.
   notionCard(t, n) {
     const when = n.created != null && n.created === n.updated ? `created ${ago(n.created)}`
       : n.updated && n.updated >= (n.opened ?? 0) ? `edited ${ago(n.updated)}`
       : n.opened ? `opened ${ago(n.opened)}` : null;
     return h_flex().id(`notion-${n.id}`).gap(10).p(10).rounded(10).bg(t.raised).border_1().border_color(t.border).items_center()
-      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .opacity(0.55).cursor_pointer().hover((s) => s.bg(t.hover).opacity(0.9))
       .on_click(() => { exec("open", [n.url]).catch(() => {}); })
       .child(div().size(28).flex_none().rounded(8).bg(t.hover).border_1().border_color(t.border).flex().items_center().justify_center()
         .text_size(14).font_bold().text_color(t.foreground).child("N"))
@@ -314,6 +345,28 @@ export default class Session extends View {
         .child(h_flex().gap(6).items_center().min_w(0)
           .when(Boolean(n.status), (el) => el.child(this.pill(n.status, statusColor(n.status))))
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child([when, "Notion"].filter(Boolean).join(" · ")))));
+  }
+
+  // A GitHub issue: number and title; its state, its status in each GitHub Project, and the repo.
+  issueCard(t, i) {
+    const st = this.issueState[i.url];
+    const pills = [];
+    if (st?.error) pills.push(this.pill("no status", "#8b949e"));
+    else if (!st) pills.push(this.pill("…", "#8b949e"));
+    else {
+      if (ISSUE[st.state]) pills.push(this.pill(...ISSUE[st.state]));
+      for (const p of st.projects ?? []) if (p.status) pills.push(this.pill(p.status, statusColor(p.status)).tooltip(p.title));
+    }
+    const where = [(st?.projects ?? []).map((p) => p.title).join(", "), i.repo.split("/")[1]].filter(Boolean).join(" · ");
+    return v_flex().id(`issue-${i.url}`).gap(8).p(10).rounded(10).bg(t.raised).border_1().border_color(t.border)
+      .cursor_pointer().hover((s) => s.bg(t.hover))
+      .on_click(() => { exec("open", [i.url]).catch(() => {}); })
+      .child(h_flex().gap(6).min_w(0).items_center()
+        .child(div().flex_none().text_size(12.5).font_semibold().text_color(t.dim).child(`#${i.number}`))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().child(st?.title || i.repo)))
+      .child(h_flex().gap(5).items_center().min_w(0)
+        .children(pills)
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(11).text_color(t.dim).tooltip(i.repo).child(where)));
   }
 
   prCard(t, p) {
@@ -370,7 +423,7 @@ export default class Session extends View {
       // What the last scan found shows at once; the scan below only adds what's new.
       const known = address ? this.found[address] : null;
       this.session = null; this.missing = false;
-      this.prs = known?.prs ?? []; this.prsReady = Boolean(known);
+      this.prs = known?.prs ?? []; this.issues = known?.issues ?? []; this.prsReady = Boolean(known);
       this.recap = known?.recap ?? null; this.artifacts = known?.artifacts ?? []; this.notion = known?.notion ?? [];
       cx.spawn(async (cx) => this.load(cx));
     }
@@ -391,9 +444,15 @@ export default class Session extends View {
     // A bare number whose repo is only a guess shows once GitHub has that PR there.
     const confirmed = (p) => { const st = this.status[p.url]; return Boolean(st) && !st.error; };
     const prs = this.prs.filter((p) => !p.guessed || confirmed(p));
+    const issueKnown = (i) => { const st = this.issueState[i.url]; return Boolean(st) && !st.error; };
+    // A deleted issue (GitHub no longer has it) is dropped too, not only a wrong guess.
+    const issues = (this.issues ?? []).filter((i) => !this.issueState[i.url]?.missing && (!i.guessed || issueKnown(i)));
+    const issueSections = [["Created in this session", issues.filter((i) => i.created)], ["Mentioned in the conversation", issues.filter((i) => !i.created)]]
+      .filter(([, list]) => list.length);
     const prSections = [["Created in this session", prs.filter((p) => p.created)], ["Mentioned in the conversation", prs.filter((p) => !p.created)]]
       .filter(([, list]) => list.length);
     const tiles = s && !s.fresh ? this.tiles(t, s) : null;
+    const empty = !this.recap?.text && !tiles && !this.artifacts?.length && !issues.length && !prs.length && !this.notion?.length;
 
     return v_flex().id("kitty-session").size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
@@ -412,17 +471,24 @@ export default class Session extends View {
             .when(!unsupported && Boolean(s) && !s.fresh, (el) => el
               .when(Boolean(this.recapCard(t)), (el) => el.child(this.recapCard(t)))
               .when(Boolean(tiles), (el) => el.child(tiles))
+              .when(empty, (el) => el.child(note(this.prsReady ? "Nothing here yet: no edits, PRs, issues or artifacts in this conversation." : "Reading the conversation…")))
               .when(this.artifacts?.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
                 .child(this.heading(t, `Artifacts · ${this.artifacts.length}`))
                 .children(this.artifacts.map((a) => this.artifactCard(t, a)))))
-              .when(this.notion?.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
-                .child(this.heading(t, `Notion · ${this.notion.length}`))
-                .children(this.notion.map((n) => this.notionCard(t, n)))))
-              .child(v_flex().gap(8).pt(4)
-                .child(this.heading(t, `Pull requests${prs.length ? ` · ${prs.length}` : ""}`))
-                .when(!prs.length, (el) => el.child(note(this.prsReady ? "No PRs mentioned." : "Looking for PRs in the conversation…")))
+              .when(issues.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
+                .child(this.heading(t, `Issues · ${issues.length}`))
+                .children(issueSections.map(([title, list]) => v_flex().gap(6)
+                  .child(div().px(2).text_size(11).text_color(t.muted).child(`${title} · ${list.length}`))
+                  .children(list.map((i) => this.issueCard(t, i)))))))
+              // Like every other section: shown only when it has something.
+              .when(prs.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
+                .child(this.heading(t, `Pull requests · ${prs.length}`))
                 .children(prSections.map(([title, list]) => v_flex().gap(6)
                   .child(div().px(2).text_size(11).text_color(t.muted).child(`${title} · ${list.length}`))
-                  .children(list.map((p) => this.prCard(t, p))))))))));
+                  .children(list.map((p) => this.prCard(t, p)))))))
+              // Notion is outdated (work moved to GitHub Issues and Projects): last, dimmed.
+              .when(this.notion?.length > 0, (el) => el.child(v_flex().gap(8).pt(4)
+                .child(this.heading(t, `Notion · ${this.notion.length} · outdated`))
+                .children(this.notion.map((n) => this.notionCard(t, n)))))))));
   }
 }

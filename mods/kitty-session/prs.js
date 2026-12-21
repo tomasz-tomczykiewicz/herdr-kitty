@@ -7,6 +7,21 @@ const URL_RE = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g;
 // "PR #12", "PR 12", "PR-a #12", "PR-ze 12", "pull request #12" — not "PR-02", not a bare "#12".
 // Without "#", a one-digit number is a plan's stage ("PR 1", "PR 2/3"), not a GitHub PR.
 const NUM_RE = /\b(?:PR(?:-[a-ząćęłńóśźż]+)?|pull request)(?:\s*(#)|\s+)(\d+)\b/gi;
+// GitHub issues the same way: a link, or "issue #12" / "issue 12" / "ticket #12" (one digit needs "#").
+const ISSUE_URL_RE = /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)/g;
+const ISSUE_NUM_RE = /\b(?:issues?(?:-[a-ząćęłńóśźż]+)?|ticket(?:-[a-ząćęłńóśźż]+)?)(?:\s*(#)|\s+)(\d+)\b/gi;
+// `gh issue <sub> <number|url>`: the issue it works on. create's number comes from its output.
+const GH_ISSUE_RE = /\bgh\s+issue\s+(create|view|edit|comment|close|reopen|develop|pin|unpin|lock|unlock|transfer)\b([^\n;&|]*)/g;
+// The issue a `gh issue` command names: its first argument that isn't a flag or a flag's value.
+function ghIssueArg(args) {
+  const words = args.replace(/"[^"]*"|'[^']*'/g, "''").trim().split(/\s+/).filter(Boolean);
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    if (w.startsWith("-")) { if (!w.includes("=")) k++; continue; }
+    return /^#?\d+$/.test(w) ? Number(w.replace("#", "")) : null;
+  }
+  return null;
+}
 
 function textOf(content) {
   if (typeof content === "string") return content;
@@ -24,7 +39,7 @@ const absolute = (d) => d.startsWith("/") || d === "~" || d.startsWith("~/");
 
 // Lines that can matter (case-insensitive). Everything else is skipped before JSON.parse;
 // the panel also hands it to `grep -E -i` so huge transcripts never reach the UI thread.
-export const PREFILTER = "github\\.com|(^|[^a-z])pr([ #-]|$)|pull request|cd |git -C|--repo|-R |gh pr|away_summary|\"Artifact\"|claude\\.ai/|notion|page_id";
+export const PREFILTER = "github\\.com|(^|[^a-z])pr([ #-]|$)|pull request|issue|ticket|cd |git -C|--repo|-R |gh pr|away_summary|\"Artifact\"|claude\\.ai/|notion|page_id";
 const PRE_RE = new RegExp(PREFILTER, "i");
 
 // Notion (its MCP server's tools, any prefix): pages the session created or edited; a fetch only names them.
@@ -103,6 +118,9 @@ export function createScanner(state = null) {
   const dirs = new Set(arr(st.dirs));
   const gh = new Set(arr(st.gh)); // tool_use ids running gh
   const creates = new Set(arr(st.creates)); // tool_use ids running `gh pr create`
+  const issueMentions = arr(st.issueMentions); // like mentions, for GitHub issues
+  // tool_use ids of `gh issue` commands whose output names the issue: "create" | "touch"
+  const issueTools = st.issueTools && typeof st.issueTools === "object" ? { ...st.issueTools } : {};
   // Artifacts the session published: tool_use id → title (until its result names the URL), then the list.
   const artTools = st.artTools && typeof st.artTools === "object" ? { ...st.artTools } : {};
   const artifacts = arr(st.artifacts); // [{url, title, created, updated}]
@@ -126,16 +144,24 @@ export function createScanner(state = null) {
   };
   let recap = st.recap ?? null; // Claude Code's latest away summary: {text, at}
 
-  const scan = (text, count, numbers, hintLinks, created = false) => {
+  // Links and numbers in text, in order: each link is a repo hint (hintLinks); prs / issues
+  // say which kinds count as mentions; created: "pr" | "issue" marks them made here.
+  const scan = (text, { prs = false, issues = false, numbers = false, hintLinks = true, created = null } = {}) => {
     const hits = [];
-    for (const m of text.matchAll(URL_RE)) hits.push([m.index, m[1], Number(m[2])]);
-    if (numbers) for (const m of text.matchAll(NUM_RE)) if (m[1] || m[2].length > 1) hits.push([m.index, null, Number(m[2])]);
-    for (const [, repo, n] of hits.sort((a, b) => a[0] - b[0])) {
+    for (const m of text.matchAll(URL_RE)) hits.push([m.index, m[1], Number(m[2]), "pr"]);
+    for (const m of text.matchAll(ISSUE_URL_RE)) hits.push([m.index, m[1], Number(m[2]), "issue"]);
+    if (numbers) {
+      for (const m of text.matchAll(NUM_RE)) if (m[1] || m[2].length > 1) hits.push([m.index, null, Number(m[2]), "pr"]);
+      for (const m of text.matchAll(ISSUE_NUM_RE)) if (m[1] || m[2].length > 1) hits.push([m.index, null, Number(m[2]), "issue"]);
+    }
+    for (const [, repo, n, kind] of hits.sort((a, b) => a[0] - b[0])) {
+      const count = kind === "pr" ? prs : issues;
+      const list = kind === "pr" ? mentions : issueMentions;
       if (repo) {
         if (hintLinks) hints.push({ repo });
-        if (count) mentions.push(created ? { repo, n, created: true } : { repo, n });
+        if (count) list.push(created === kind ? { repo, n, created: true } : { repo, n });
       } else if (count) {
-        mentions.push({ hint: hints.length - 1, n });
+        list.push({ hint: hints.length - 1, n });
       }
     }
   };
@@ -160,7 +186,13 @@ export function createScanner(state = null) {
           if (GH_RE.test(cmd)) {
             gh.add(b.id);
             for (const m of cmd.matchAll(REPO_FLAG_RE)) hints.push({ repo: m[1] });
-            scan(cmd, false, false, true);
+            scan(cmd, { issues: true });
+            for (const m of cmd.matchAll(GH_ISSUE_RE)) {
+              if (m[1] === "create") { issueTools[b.id] = "create"; continue; }
+              if (["comment", "edit", "close", "reopen"].includes(m[1])) issueTools[b.id] ??= "touch";
+              const n = ghIssueArg(m[2]);
+              if (n != null) issueMentions.push({ hint: hints.length - 1, n });
+            }
           }
           if (/\bgh\s+pr\s+create\b/.test(cmd)) creates.add(b.id);
         }
@@ -218,15 +250,48 @@ export function createScanner(state = null) {
             else artifacts.push({ url: m[0], title, created: when, updated: when });
           }
         }
-        if (b?.type === "tool_result" && gh.has(b.tool_use_id)) scan(textOf(b.content), creates.has(b.tool_use_id), false, true, creates.has(b.tool_use_id));
+        if (b?.type === "tool_result" && gh.has(b.tool_use_id)) {
+          const id = b.tool_use_id;
+          const made = creates.has(id) ? "pr" : issueTools[id] === "create" ? "issue" : null;
+          scan(textOf(b.content) || (typeof b.content === "string" ? b.content : ""), { prs: creates.has(id), issues: Object.prototype.hasOwnProperty.call(issueTools, id), created: made });
+          delete issueTools[id];
+        }
       }
     }
-    if (e.type === "user" || e.type === "assistant") scan(strip(textOf(content)), true, true, true);
+    if (e.type === "user" || e.type === "assistant") scan(strip(textOf(content)), { prs: true, issues: true, numbers: true });
   };
+
+  // Mentions → entries, most recently mentioned first, each once (see prs()).
+  function resolve(list, path, defaultRepo, dirRepos) {
+    const repoAt = (i) => {
+      for (let k = i; k >= 0; k--) {
+        const h = hints[k];
+        if (h.repo) return { repo: h.repo, guessed: false };
+        const r = Object.prototype.hasOwnProperty.call(dirRepos, h.dir) ? dirRepos[h.dir] : null;
+        if (r) return { repo: r, guessed: true };
+      }
+      return defaultRepo ? { repo: defaultRepo, guessed: true } : null;
+    };
+    const seen = new Map(); // url → entry; re-inserted on each mention, so the last mention wins the order
+    const byNumber = new Map(); // a number already talked about means the same PR (issue) again
+    for (const m of list) {
+      const at = m.repo ? { repo: m.repo, guessed: false } : byNumber.get(m.n) ?? repoAt(m.hint);
+      if (!at) continue;
+      if (!byNumber.has(m.n) || (byNumber.get(m.n).guessed && !at.guessed && byNumber.get(m.n).repo === at.repo)) byNumber.set(m.n, at);
+      const url = `https://github.com/${at.repo}/${path}/${m.n}`;
+      const before = seen.get(url);
+      const created = Boolean(m.created || before?.created);
+      // Sure once any mention named its repo.
+      const guessed = at.guessed && (before ? Boolean(before.guessed) : true);
+      seen.delete(url);
+      seen.set(url, guessed ? { repo: at.repo, number: m.n, url, created, guessed: true } : { repo: at.repo, number: m.n, url, created });
+    }
+    return [...seen.values()].reverse();
+  }
 
   return {
     // Plain data to resume from (createScanner(state)).
-    state() { return { hints, mentions, dirs: [...dirs], gh: [...gh], creates: [...creates], artTools, artifacts, notionTools, notionTitles, notionStatuses, notion, recap }; },
+    state() { return { hints, mentions, dirs: [...dirs], gh: [...gh], creates: [...creates], issueMentions, issueTools, artTools, artifacts, notionTools, notionTitles, notionStatuses, notion, recap }; },
     recap() { return recap; },
     // Most recently updated first.
     artifacts() { return [...artifacts].sort((a, b) => (b.updated ?? 0) - (a.updated ?? 0)); },
@@ -241,32 +306,9 @@ export function createScanner(state = null) {
     // created: the session opened it (`gh pr create`). guessed: a bare number whose repo
     // comes only from a folder the session worked in or from the session's own repo, so
     // it may belong to another repo; a link or a gh command names the repo for sure.
-    prs(defaultRepo, dirRepos = {}) {
-      const repoAt = (i) => {
-        for (let k = i; k >= 0; k--) {
-          const h = hints[k];
-          if (h.repo) return { repo: h.repo, guessed: false };
-          const r = Object.prototype.hasOwnProperty.call(dirRepos, h.dir) ? dirRepos[h.dir] : null;
-          if (r) return { repo: r, guessed: true };
-        }
-        return defaultRepo ? { repo: defaultRepo, guessed: true } : null;
-      };
-      const seen = new Map(); // url → entry; re-inserted on each mention, so the last mention wins the order
-      const byNumber = new Map(); // a number already talked about means the same PR again
-      for (const m of mentions) {
-        const at = m.repo ? { repo: m.repo, guessed: false } : byNumber.get(m.n) ?? repoAt(m.hint);
-        if (!at) continue;
-        if (!byNumber.has(m.n) || (byNumber.get(m.n).guessed && !at.guessed && byNumber.get(m.n).repo === at.repo)) byNumber.set(m.n, at);
-        const url = `https://github.com/${at.repo}/pull/${m.n}`;
-        const before = seen.get(url);
-        const created = Boolean(m.created || before?.created);
-        // Sure once any mention named its repo.
-        const guessed = at.guessed && (before ? Boolean(before.guessed) : true);
-        seen.delete(url);
-        seen.set(url, guessed ? { repo: at.repo, number: m.n, url, created, guessed: true } : { repo: at.repo, number: m.n, url, created });
-      }
-      return [...seen.values()].reverse();
-    },
+    prs(defaultRepo, dirRepos = {}) { return resolve(mentions, "pull", defaultRepo, dirRepos); },
+    // GitHub issues the same way: → [{repo, number, url, created, guessed?}]; created: `gh issue create`.
+    issues(defaultRepo, dirRepos = {}) { return resolve(issueMentions, "issues", defaultRepo, dirRepos); },
   };
 }
 
@@ -274,6 +316,12 @@ export function extractPRs(jsonlText, defaultRepo, dirRepos = {}) {
   const s = createScanner();
   s.feed(jsonlText);
   return s.prs(defaultRepo, dirRepos);
+}
+
+export function extractIssues(jsonlText, defaultRepo, dirRepos = {}) {
+  const s = createScanner();
+  s.feed(jsonlText);
+  return s.issues(defaultRepo, dirRepos);
 }
 
 export function collectDirs(jsonlText) {
@@ -329,4 +377,18 @@ export function unresolvedThreads(res) {
   const nodes = res?.data?.repository?.pullRequest?.reviewThreads?.nodes;
   if (!Array.isArray(nodes)) return null;
   return nodes.filter((n) => n && n.isResolved === false).length;
+}
+
+// An issue's state and where it sits in GitHub Projects (`gh api graphql -F o= -F r= -F n=`).
+export const ISSUE_QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){title state stateReason projectItems(first:10){nodes{project{title} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}';
+
+// GraphQL answer → {title, state: "open" | "closed" | "not_planned", projects: [{title, status}]}; null when there is no such issue.
+export function issueStatus(res) {
+  const i = res?.data?.repository?.issue;
+  if (!i || typeof i !== "object") return null;
+  const state = i.state !== "CLOSED" ? "open" : i.stateReason === "NOT_PLANNED" || i.stateReason === "DUPLICATE" ? "not_planned" : "closed";
+  const nodes = Array.isArray(i.projectItems?.nodes) ? i.projectItems.nodes : [];
+  const projects = nodes.filter((n) => typeof n?.project?.title === "string")
+    .map((n) => ({ title: n.project.title, status: typeof n.fieldValueByName?.name === "string" ? n.fieldValueByName.name : null }));
+  return { title: i.title ?? "", state, projects };
 }
