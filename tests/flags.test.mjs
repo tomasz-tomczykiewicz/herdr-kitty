@@ -160,3 +160,51 @@ test("pruneFlags keeps lists for live and recent addresses", () => {
   const same = { groups: [A], flags: { t1: ["a"] }, seen: { t1: now } };
   assert.equal(F.pruneFlags(same, ["t1"], now + 1000), same, "list shape, nothing to do: same object");
 });
+
+test("own colors: any #rrggbb (written loosely) next to the palette", () => {
+  assert.equal(F.hexColor("ff6a00"), "#ff6a00");
+  assert.equal(F.hexColor(" #FF6A00 "), "#ff6a00");
+  assert.equal(F.hexColor("#f60"), "#ff6600");
+  assert.equal(F.hexColor("orange"), null);
+  assert.equal(F.hexColor("#ff6a0"), null);
+  assert.equal(F.hexOf("#123abc"), "#123abc");
+  assert.equal(F.hexOf("red"), "#f28b82");
+  const { state, groupId } = withCV();
+  assert.equal(F.recolorGroup(state, groupId, "0A1B2C").groups[0].color, "#0a1b2c");
+  assert.equal(F.recolorGroup(state, groupId, "nope"), state);
+});
+
+test("a chip's text: dark on a light color, white on a dark one", () => {
+  assert.equal(F.textOn("#fdd663"), "#202124");
+  assert.equal(F.textOn("#9aa0a6"), "#202124");
+  assert.equal(F.textOn("#1a237e"), "#ffffff");
+  assert.equal(F.textOn("#000000"), "#ffffff");
+});
+
+test("a tag's emoji: set, cleared, shown before its name", () => {
+  const { state, groupId } = withCV();
+  const s = F.setEmoji(state, groupId, " 🎄 ");
+  assert.equal(s.groups[0].emoji, "🎄");
+  assert.equal(F.tagLabel(s.groups[0]), "🎄 CV");
+  const cleared = F.setEmoji(s, groupId, "  ");
+  assert.equal("emoji" in cleared.groups[0], false);
+  assert.equal(F.tagLabel(cleared.groups[0]), "CV");
+  assert.equal([...F.setEmoji(state, groupId, "🎄🎁🎅🦌⛄️❄️").groups[0].emoji].length <= 8, true, "kept short");
+});
+
+test("migrate keeps a tab group's own hex color", () => {
+  const got = F.migrate({ sp: { groups: [{ id: "g", name: "X", color: "#abcdef" }], tabs: {} } }, () => [], 1);
+  assert.equal(got.groups[0].color, "#abcdef");
+});
+
+test("pickers: HSL colors, rows of 12, every swatch a color the tag can keep", async () => {
+  const P = await import(`${MODS}/kitty-agents/picker.js`);
+  assert.equal(P.hslHex(0, 100, 50), "#ff0000");
+  assert.equal(P.hslHex(120, 100, 25), "#008000");
+  assert.equal(P.hslHex(0, 0, 100), "#ffffff");
+  assert.ok(P.SWATCH_ROWS.every((r) => r.length === 12));
+  for (const c of P.SWATCH_ROWS.flat()) assert.equal(F.hexOf(c) !== undefined && (F.COLORS.some((x) => x.id === c) || F.hexColor(c) === c), true, c);
+  assert.equal(P.EMOJI.length % 12, 0);
+  assert.equal(P.EMOJI[0], "");
+  assert.equal(new Set(P.EMOJI).size, P.EMOJI.length);
+});

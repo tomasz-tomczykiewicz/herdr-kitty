@@ -5,7 +5,7 @@
 // target: { agents: [{address, pinned, status, seq}], tab: tabId | null, space: spaceId | null,
 //   terminal?: address of a tab-less row (a tab with no agent) }
 import { isUnread, markRead, markUnread, readDone, seenStatus } from "./unread.js";
-import { tagsOf, toggleTag } from "./flags.js";
+import { tagsOf, toggleTag, tagLabel } from "./flags.js";
 import { parentOf, release } from "./parents.js";
 
 const UNREAD = "kitty.unread";
@@ -36,9 +36,9 @@ export function menuItems(target, unreadState, readDoneState, flagsState, parent
   const groups = Array.isArray(flagsState?.groups) ? flagsState.groups.filter((g) => g && typeof g.id === "string") : [];
   const flags = address
     ? [
-        ...groups.map((g) => ({ id: `tag:${g.id}`, label: g.name, checked: mine.some((m) => m.id === g.id), color: g.color })),
+        ...groups.map((g) => ({ id: `tag:${g.id}`, label: tagLabel(g), checked: mine.some((m) => m.id === g.id), color: g.color })),
         { id: "flag-new", label: "New tag\u2026" },
-        ...mine.map((g) => ({ id: `flag-edit:${g.id}`, label: `Edit ${g.name}\u2026` })),
+        ...mine.map((g) => ({ id: `flag-edit:${g.id}`, label: `Edit ${tagLabel(g)}\u2026` })),
       ]
     : [];
   const who = parentsState === undefined ? null : flagAddress(target);

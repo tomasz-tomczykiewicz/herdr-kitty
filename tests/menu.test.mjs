@@ -75,6 +75,11 @@ test("a tagged agent: its tags checked, Edit for each of them", () => {
   assert.deepEqual(labels(menuItems(one, {}, {}, { ...FLAGS, flags: { t1: "f2" } })).slice(-2), ["New tag…", "Edit Billing…"], "old single-id state");
 });
 
+test("a tag with an emoji shows it before its name, in the list and in Edit", () => {
+  const withEmoji = { ...FLAGS, groups: [{ ...FLAGS.groups[0], emoji: "🎄" }, FLAGS.groups[1]], flags: { t1: ["f1"] } };
+  assert.deepEqual(labels(menuItems(one, {}, {}, withEmoji)).slice(6), ["—", "🎄 CV", "Billing", "New tag…", "Edit 🎄 CV…"]);
+});
+
 test("a tab-less row tags its terminal", () => {
   const row = { agents: [], tab: "tb1", space: "sp1", terminal: "t7" };
   assert.deepEqual(labels(menuItems(row, {}, {}, FLAGS)), ["Rename tab", "New tab", "Close tab", "—", "CV", "Billing", "New tag…"]);

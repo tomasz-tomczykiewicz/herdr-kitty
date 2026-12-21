@@ -1,5 +1,5 @@
 // Flags (shown as tags): an agent (or a tab without one, by its terminal) put in named, colored
-// groups, several at once. Shared "kitty.agentFlags" = { groups: [{id, name, color}],
+// groups, several at once. Shared "kitty.agentFlags" = { groups: [{id, name, color, emoji?}],
 // flags: {address: [groupId, …]} (an older single groupId reads as a list of one),
 // seen: {address: ms last seen live} }. kitty-tabs keeps an exact copy of this file (menu.js
 // imports it). Pure: tested with Node. Never mutates its input; garbage state reads as empty.
@@ -15,7 +15,27 @@ export const COLORS = [
   { id: "purple", hex: "#c58af9" },
   { id: "cyan", hex: "#78d9ec" },
 ];
-export const hexOf = (colorId) => (COLORS.find((c) => c.id === colorId) ?? COLORS[0]).hex;
+// A color as typed ("ff6a00", "#FF6A00", "#f60") → "#ff6a00", or null.
+export function hexColor(text) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(text ?? "").trim());
+  if (!m) return null;
+  const h = m[1].toLowerCase();
+  return `#${h.length === 3 ? [...h].map((c) => c + c).join("") : h}`;
+}
+// A group's color: a palette id or its own "#rrggbb".
+const validColor = (c) => COLORS.some((x) => x.id === c) || hexColor(c) === c;
+export const hexOf = (color) => (hexColor(color) === color ? color : (COLORS.find((c) => c.id === color) ?? COLORS[0]).hex);
+
+// Text on a chip of that color: dark on light, white on dark (relative luminance).
+export function textOn(hex) {
+  const h = hexColor(hex) ?? COLORS[0].hex;
+  const lin = (i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const l = 0.2126 * lin(1) + 0.7152 * lin(3) + 0.0722 * lin(5);
+  return l > 0.25 ? "#202124" : "#ffffff";
+}
+
+// A tag as read: its emoji, if any, before its name.
+export const tagLabel = (g) => (g?.emoji ? `${g.emoji} ${g.name}` : g?.name ?? "");
 
 const KEEP = 7 * 24 * 3600 * 1000; // a flag whose terminal is gone this long is dropped
 const SEEN_EVERY = 3600 * 1000; // how stale `seen` may get before a write refreshes it
@@ -85,8 +105,21 @@ export function renameGroup(state, groupId, name) {
   return n ? editGroup(state, groupId, { name: n }) : state;
 }
 
+// colorId: a palette id, or a color as typed (hexColor).
 export function recolorGroup(state, groupId, colorId) {
-  return COLORS.some((c) => c.id === colorId) ? editGroup(state, groupId, { color: colorId }) : state;
+  const color = COLORS.some((c) => c.id === colorId) ? colorId : hexColor(colorId);
+  return color ? editGroup(state, groupId, { color }) : state;
+}
+
+// An emoji before the tag's name (a few characters at most); blank removes it.
+export function setEmoji(state, groupId, emoji) {
+  const e = [...String(emoji ?? "").trim()].slice(0, 8).join("");
+  const s = norm(state);
+  return { ...s, groups: s.groups.map((g) => {
+    if (g.id !== groupId) return g;
+    const { emoji: _old, ...rest } = g;
+    return e ? { ...rest, emoji: e } : rest;
+  }) };
 }
 
 export function deleteGroup(state, groupId) {
@@ -135,7 +168,7 @@ export function migrate(tabGroups, membersOf, now) {
       if (!g || typeof g.id !== "string") continue;
       const id = `f${now}-${n++}`;
       ids.set(g.id, id);
-      groups.push({ id, name: String(g.name ?? "").trim() || "Group", color: COLORS.some((c) => c.id === g.color) ? g.color : COLORS[0].id });
+      groups.push({ id, name: String(g.name ?? "").trim() || "Group", color: validColor(g.color) ? g.color : COLORS[0].id });
     }
     for (const [tabId, groupId] of Object.entries(obj(sp?.tabs))) {
       const id = ids.get(groupId);

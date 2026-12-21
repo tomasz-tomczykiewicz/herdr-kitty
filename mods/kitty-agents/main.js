@@ -12,8 +12,9 @@ import { settle, isUnread, seenStatus, pruneReadDone } from "./unread.js";
 import { gone, pushClosed, takeReopen } from "./reopen.js";
 import { assignSlots, addressOf } from "./slots.js";
 import { badgeText } from "./badge.js";
-import { COLORS, hexOf, groupOf, tagsOf, newGroup, flag, renameGroup, recolorGroup, deleteGroup, pruneFlags, migrate } from "./flags.js";
+import { COLORS, hexOf, hexColor, textOn, tagLabel, groupOf, tagsOf, newGroup, flag, renameGroup, recolorGroup, setEmoji, deleteGroup, pruneFlags, migrate } from "./flags.js";
 import { hcName, metaLine as metaText, visibleTags } from "./rowmeta.js";
+import { SWATCH_ROWS, EMOJI } from "./picker.js";
 import { parentOf, adopt, effectiveParents, pruneParents } from "./parents.js";
 import { placeName, placeTip } from "./place.js";
 
@@ -114,7 +115,11 @@ export default class Agents extends View {
       const g = d.group ? (shared(FLAGS)?.groups ?? []).find((x) => x?.id === d.group) ?? null : null;
       const current = g?.name ?? "";
       this.color = g?.color ?? null;
-      this.input = InputState.new({ placeholder: "Group name", value: current });
+      this.input = InputState.new({ placeholder: "Tag name", value: current });
+      // An emoji before the name and a color, each picked from a grid (picker.js).
+      this.emoji = g?.emoji ?? "";
+      this.pick = "color"; // the grid shown: "color" | "emoji"
+      this.input.on("change", (_e, cx) => cx.notify());
       if (current) this.input.set_selected_range({ start: 0, end: current.length });
       this.input.on("submit", () => this.saveFlag());
       this.input.focus();
@@ -467,7 +472,7 @@ export default class Agents extends View {
     const target = this.menuTarget(address);
     const api = {
       run, shared, setShared, focusedTerminal: () => focused()?.terminal ?? null, now: () => Date.now(),
-      openFlagDialog: (d) => openOverlay({ mod: "kitty-agents", kind: "dialog", width: 340, height: d.group ? 214 : 196, props: { flagDialog: d } }),
+      openFlagDialog: (d) => openOverlay({ mod: "kitty-agents", kind: "dialog", width: 380, height: 390, props: { flagDialog: d } }),
       openParentPicker: (d) => {
         const n = Math.max(1, Math.min(12, this.pickable(d.address).length));
         openOverlay({ mod: "kitty-agents", kind: "popup", width: 280, height: 10 + 26 + 34 * n, props: { parentPicker: d } });
@@ -529,16 +534,37 @@ export default class Agents extends View {
     if (id) state = renameGroup(state, id, this.input.value());
     else ({ state, groupId: id } = newGroup(state, this.input.value(), Date.now()));
     if (this.color) state = recolorGroup(state, id, this.color);
+    state = setEmoji(state, id, this.emoji);
     if (!d.group) state = flag(state, d.address, id);
     setShared(FLAGS, state);
     closeOverlay(props().overlay);
   }
 
-  // The tag dialog (menu.js "New tag…" / "Edit <tag>…"): name, color, delete.
+  // The tag dialog (menu.js "New tag…" / "Edit <tag>…"): emoji, name, color (palette or #hex), delete.
   flagDialog(t) {
     const d = props().flagDialog;
     const g = d.group ? groupOf({ ...(shared(FLAGS) ?? {}), flags: { x: d.group } }, "x") : null;
-    const picked = this.color ?? g?.color ?? null;
+    // Unpicked, a new tag gets the first color no tag has yet: show that one.
+    const picked = this.color ?? g?.color ?? newGroup(shared(FLAGS), "x", 0).state.groups.at(-1).color;
+    const preview = { name: this.input.value().trim() || "Tag", emoji: this.emoji, color: picked ?? COLORS[0].id };
+    const choose = (what) => (_e, cx) => { this.pick = what; cx.notify(); };
+    const tabBtn = (what, text) => div().id(`fd-tab-${what}`).px(10).h(24).flex().items_center().rounded(6).text_size(12)
+      .cursor_pointer().when(this.pick === what, (el) => el.bg(t.selected).font_medium()).text_color(this.pick === what ? t.foreground : t.dim)
+      .hover((st) => st.bg(t.hover)).on_click(choose(what)).child(text);
+    const colorGrid = v_flex().gap(6).children(SWATCH_ROWS.map((row, r) => h_flex().gap(6).children(row.map((c, i) => {
+      const hex = hexOf(c);
+      return div().id(`fc-${r}-${i}`).size(22).rounded(11).flex_none().bg(hex).cursor_pointer()
+        .border_2().border_color(c === picked ? t.foreground : hex === "#ffffff" ? t.input : hex)
+        .on_click((_e, cx) => { this.color = c; cx.notify(); });
+    }))));
+    const rows = [];
+    for (let i = 0; i < EMOJI.length; i += 12) rows.push(EMOJI.slice(i, i + 12));
+    const emojiGrid = v_flex().gap(2).children(rows.map((row, r) => h_flex().gap(2).children(row.map((e, i) =>
+      div().id(`fe-${r}-${i}`).size(26).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer()
+        .when(e === this.emoji, (el) => el.bg(t.selected)).hover((st) => st.bg(t.hover))
+        .text_size(e ? 16 : 12).text_color(t.dim)
+        .on_click((_e, cx) => { this.emoji = e; cx.notify(); })
+        .child(e || "✕")))));
     const button = (id, text, kind, action) => h_flex().id(id).h(30).px(14).items_center().rounded(8)
       .border_1().border_color(kind === "primary" ? t.solid : t.input).bg(kind === "primary" ? t.solid : t.raised)
       .text_color(kind === "primary" ? t.solid_foreground : kind === "danger" ? "#f85149" : t.foreground)
@@ -547,10 +573,19 @@ export default class Agents extends View {
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
       .w_full().p(16).gap(12).bg(t.popover).text_color(t.foreground)
       .child(div().text_size(14).font_semibold().child(d.group ? "Edit tag" : "New tag"))
-      .child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent ?? t.input).bg(t.background).text_size(12.8).text_color(t.foreground))
-      .child(h_flex().gap(8).children(COLORS.map((c) => div().id(`fc-${c.id}`).size(20).rounded(10).flex_none().bg(c.hex).cursor_pointer()
-        .border_2().border_color(c.id === picked ? t.foreground : c.hex)
-        .on_click((_e, cx) => { this.color = c.id; cx.notify(); }))))
+      .child(h_flex().gap(8)
+        // The emoji, centered in its own button: opens the emoji grid.
+        .child(div().id("fd-emoji").size(34).flex_none().flex().items_center().justify_center().rounded(8).border_1()
+          .border_color(this.pick === "emoji" ? (t.accent ?? t.input) : t.input).bg(t.background).cursor_pointer()
+          .hover((st) => st.bg(t.hover)).on_click(choose("emoji"))
+          .child(div().text_size(17).when(!this.emoji, (el) => el.opacity(0.35)).child(this.emoji || "🙂")))
+        .child(div().flex_1().min_w(0).child(Input.new(this.input).h(34).px(10).rounded(8).border_1().border_color(t.accent ?? t.input)
+          .bg(t.background).text_size(12.8).text_color(t.foreground))))
+      .child(h_flex().gap(4).child(tabBtn("color", "Color")).child(tabBtn("emoji", "Emoji")))
+      .child(div().h(166).child(this.pick === "emoji" ? emojiGrid : colorGrid))
+      .child(h_flex().gap(8).items_center()
+        .child(div().text_size(11.5).text_color(t.dim).child("Preview"))
+        .child(this.flagChip(preview, "preview", 260)))
       .child(h_flex().gap(8)
         .when(Boolean(d.group), (el) => el.child(button("fd-delete", "Delete tag", "danger", () => {
           setShared(FLAGS, deleteGroup(shared(FLAGS), d.group));
@@ -590,9 +625,10 @@ export default class Agents extends View {
 
   // A group's name as a chip: cut with … past `max` px, the whole name on hover.
   flagChip(g, id, max) {
-    return div().id(`chip-${id}`).flex_none().max_w(max).min_w(0).h(15).px(5).rounded(4).bg(hexOf(g.color))
-      .text_size(10.5).font_medium().text_color("#202124").flex().items_center().tooltip(g.name)
-      .child(div().min_w(0).truncate().child(g.name));
+    const bg = hexOf(g.color);
+    return div().id(`chip-${id}`).flex_none().max_w(max).min_w(0).h(15).px(5).rounded(4).bg(bg)
+      .text_size(10.5).font_medium().text_color(textOn(bg)).flex().items_center().tooltip(tagLabel(g))
+      .child(div().min_w(0).truncate().child(tagLabel(g)));
   }
 
   subRow(t, s, shown, compact) {
