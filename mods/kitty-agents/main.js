@@ -697,7 +697,10 @@ export default class Agents extends View {
 
   // Line 3 of a row: the tags as chips (rowmeta.js caps them, +N for the rest); "No tags" without any.
   tagLine(t, address, id) {
-    const { shown, more } = visibleTags(address ? tagsOf(this.flags, address) : []);
+    const all = address ? tagsOf(this.flags, address) : [];
+    // A tag with neither name nor emoji has no chip: the row's color bar already shows it.
+    const { shown, more } = visibleTags(all.filter((g) => tagLabel(g)));
+    if (!shown.length && all.length) return div().h(15);
     // None: a faint "No tags", so the line isn't a blank gap.
     if (!shown.length) return div().h(15).min_w(0).truncate().text_size(10.5).text_color(t.dim).opacity(0.6).child("No tags");
     // The chips narrow (each cut with …) before the +N would go: it sits beside them, not among them.
