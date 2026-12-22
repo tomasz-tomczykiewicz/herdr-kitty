@@ -25,7 +25,7 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 ### Session bar (top)
 - It shows the focused agent's context, the 5h and weekly usage (colored by pace, with the reset time) and the cost.
 - With focus on a plain terminal, it keeps the last agent's numbers.
-- The panel buttons sit on the right: Files, Changes, Session, Apple Simulator.
+- The panel buttons sit on the right: Files, Changes, Session, Apple Simulator, Minesweeper.
 
 ### Session panel (right)
 - "Where we left off", lines changed and artifacts.
@@ -38,6 +38,12 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 - *Hot reload* and *Hot restart* for every running `flutter run` on the Mac. They are enabled once the app is ready: debug runs started with `--pid-file`, as *Run* does.
 - *Run* on the selected simulator in a new tab, with a run configuration picked from a dropdown. The list comes from the Dart configs in the nearest `.vscode/launch.json`, else one per Xcode scheme.
 - The app's `flutter:` log lines, with a filter and line wrapping.
+
+### Minesweeper panel (right)
+- Something to do while the agents work: Easy (9 × 9), Medium (16 × 16) and Hard (16 × 30), with animations. The first click is always safe.
+- Click opens a cell, right click puts a flag, and a click on a number opens the cells around it. The cat in the header starts a new game.
+- **Kitty mode.** The *Kitty* switch turns mines into hissing cats, flags into fish and numbers into paw prints, tinted with the theme's colors. It works in the middle of a game too.
+- The clock stops while the panel is hidden. Each level keeps its unfinished game and best time.
 
 ### Everything else
 - **Shortcuts.** `Cmd+1…9` jumps to an agent, `Cmd+Shift+T` reopens a closed Claude Code session, and a middle click closes an agent (its pane) or a plain tab in the Agents list.
@@ -80,10 +86,11 @@ To redraw the README images after a UI change, edit `docs/preview/preview.html` 
 | `mods/kitty-bar` | Session bar (top) |
 | `mods/kitty-session` | Session panel |
 | `mods/kitty-simulator` | Apple Simulator panel |
+| `mods/kitty-mines` | Minesweeper panel |
 | `mods/kitty-tabs` | Tab bar with tab groups (the alternative to `kitty-bar`) |
 | `mods/kitty-toast` | Notifications |
 | `layouts/kitty.json`, `keys/kitty.json` | The layout, and the `layout:kitty` section of `keys.json` |
 | `statusline/` | The Claude Code status line script that writes the session data |
 | `tests/` | Node tests for the pure logic |
-| `tools/` | Generators for the cat sprites and usage rings |
+| `tools/` | Generators for the cat sprites, usage rings, Minesweeper pictures and themes |
 | `docs/` | Designs, plans, and the README preview |
