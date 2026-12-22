@@ -13,10 +13,10 @@ test("hcName: the terminal's own name, else the attached one's", () => {
   assert.equal(hcName(null, "t3", null), null);
 });
 
-test("metaLine: folder · name · ⌘slot (else the address) · time", () => {
-  assert.equal(metaLine({ where: "webapp", name: "dark-mode", slot: 6, address: "t6v", ago: "1m" }), "webapp · dark-mode · ⌘6 · 1m");
+test("metaLine: folder · name · address · ⌘slot · time; the address stays beside a slot", () => {
+  assert.equal(metaLine({ where: "webapp", name: "dark-mode", slot: 6, address: "t6v", ago: "1m" }), "webapp · dark-mode · t6v · ⌘6 · 1m");
   assert.equal(metaLine({ where: "webapp", name: null, slot: null, address: "t9", ago: null }), "webapp · t9");
-  assert.equal(metaLine({ where: null, name: "x", slot: 2, address: "t1", ago: "" }), "x · ⌘2");
+  assert.equal(metaLine({ where: null, name: "x", slot: 2, address: "t1", ago: "" }), "x · t1 · ⌘2");
 });
 
 test("visibleTags: at most 3, the rest counted", () => {

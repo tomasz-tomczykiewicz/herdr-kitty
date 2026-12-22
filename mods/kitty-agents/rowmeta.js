@@ -9,9 +9,9 @@ export function hcName(terms, address, own) {
   return nameOf(address) ?? (own && own !== address ? nameOf(own) : null);
 }
 
-// Line 2: folder · hc name · ⌘slot (the address without one) · time since the last change.
+// Line 2: folder · hc name · address (t141) · ⌘slot · time since the last change.
 export function metaLine({ where, name, slot, address, ago }) {
-  return [where, name, slot ? `⌘${slot}` : address, ago].filter(Boolean).join(" · ");
+  return [where, name, address, slot ? `⌘${slot}` : null, ago].filter(Boolean).join(" · ");
 }
 
 // Line 3: the first `max` tags; the rest as a count (+N).

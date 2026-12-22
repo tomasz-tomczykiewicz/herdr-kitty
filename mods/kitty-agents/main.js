@@ -960,7 +960,7 @@ export default class Agents extends View {
         })
         .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
       // kitty: three lines. The task; under it, smaller: the folder it runs in now, the hc name,
-      // ⌘ slot (else the terminal, vps/t7 for another machine) and time since its last change;
+      // the terminal (t141; vps/t7 on another machine), ⌘ slot and time since its last change;
       // then its tags.
       const p = paneOf.get(a.pane);
       const task = more ?? (/^\d+$/.test(label(a)) ? a.program?.name || label(a) : label(a));
