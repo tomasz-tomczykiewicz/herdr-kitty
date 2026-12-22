@@ -16,6 +16,11 @@ const NUMBERS = [null, "ansi4", "ansi2", "ansi1", "ansi5", "ansi3", "ansi6", "fo
 const FRAME = 30; // long enough for the start to reach the screen
 const TILE = 240, TRAY = 6; // ms a tile takes to go; the board's frame
 const PARTY = 3400;
+// What the board is drawn with, and how it is called. Kitty mode only changes the look.
+const SKINS = {
+  plain: { flag: "flag", mine: "mine", mines: "mines", left: "Mines left", hint: "Right click: flag. Click a number: open around it.", lost: "Boom! Click the cat to try again." },
+  kitty: { flag: "fish", mine: "cat-hiss", mines: "sleeping cats", left: "Cats left", hint: "Right click: fish. Click a paw: open around it.", lost: "Hiss! You woke a cat. Click yours to try again." },
+};
 const art = (name) => `mods/kitty-mines/${name}.svg`;
 
 const load = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -38,6 +43,7 @@ function shown() {
 export default class Mines extends View {
   init(_props, cx) {
     const level = load("level");
+    this.kitty = load("kitty") === "1";
     this.size = { width: 0, height: 0 }; // room for the board
     this.last = null; // when the clock last moved; null while it stands
     this.down = null; // the cell the button went down on
@@ -162,6 +168,14 @@ export default class Mines extends View {
     cx.notify();
   }
 
+  get skin() { return this.kitty ? SKINS.kitty : SKINS.plain; }
+
+  setKitty(on, cx) {
+    this.kitty = on;
+    save("kitty", on ? "1" : "0");
+    cx.notify();
+  }
+
   restart(cx) {
     this.game = newGame(this.level);
     this.last = null;
@@ -179,6 +193,18 @@ export default class Mines extends View {
       .cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => onClick(cx)).child(label);
   }
 
+  // Kitty mode's switch.
+  kittySwitch(t) {
+    const on = this.kitty;
+    return h_flex().id("mines-kitty").flex_none().h(24).px(7).gap(6).items_center().rounded(6).cursor_pointer().hover((s) => s.bg(t.hover))
+      .tooltip(on ? "Kitty mode is on: cats, fish and paws" : "Kitty mode: cats for mines, fish for flags, paws for numbers")
+      .on_click((_e, cx) => this.setKitty(!this.kitty, cx))
+      .child(div().text_size(11.5).font_medium().text_color(on ? t.foreground : t.muted).child("Kitty"))
+      .child(div().relative().flex_none().w(28).h(16).rounded(8).bg(on ? t.accent : t.border)
+        .child(div().id("mines-kitty-knob").absolute().top(2).left(on ? 14 : 2).size(12).rounded(6).bg(t.background)
+          .spring("left", { response: 220, damping: 0.6 })));
+  }
+
   levels(t) {
     return h_flex().flex_none().p(2).gap(2).rounded(8).bg(t.raised)
       .children(LEVELS.map((l) => {
@@ -186,7 +212,7 @@ export default class Mines extends View {
         return div().id(`level-${l.id}`).flex_1().h(24).flex().items_center().justify_center().rounded(6).text_size(12)
           .text_color(on ? t.foreground : t.muted).cursor_pointer()
           .when(on, (el) => el.bg(t.background).font_medium()).when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-          .tooltip(`${l.cols} × ${l.rows}, ${l.mines} mines`)
+          .tooltip(`${l.cols} × ${l.rows}, ${l.mines} ${this.skin.mines}`)
           .on_click((_e, cx) => this.choose(l.id, cx)).child(l.name);
       }));
   }
@@ -220,7 +246,7 @@ export default class Mines extends View {
     const icon = (name) => svg(art(name)).size(18).flex_none().text_color(t.muted);
     return v_flex().flex_none().p(12).gap(10).rounded(14).bg(p.tray).border_1().border_color(p.line)
       .child(h_flex().items_center().justify_between()
-        .child(this.number(t, image(art("flag")).size(20).flex_none(), String(minesLeft(g)), "Mines left"))
+        .child(this.number(t, image(art(this.skin.flag)).size(20).flex_none(), String(minesLeft(g)), this.skin.left))
         .child(this.cat(t, g))
         .child(this.number(t, icon("clock"), clock(g.elapsed), "Time").justify_end()))
       // How much of the board is open.
@@ -243,7 +269,7 @@ export default class Mines extends View {
   // Hard has 480 of them, so a plain tile gets as few calls as it can.
   row(t, g, y, side, p) {
     const out = [], lost = g.status === "lost", counts = numbers(g), s = side - 1;
-    const mark = Math.round(side * 0.82), size = Math.round(side * 0.64), done = over(g);
+    const mark = Math.round(side * 0.82), size = Math.round(side * 0.64), paw = Math.round(side * 0.9), done = over(g), skin = this.skin, kitty = this.kitty;
     const tiles = (g.status === "won" ? p.won : p.tiles).map((c) => ({ ...c, lit: (h) => h.bg(c.hover) }));
     const held = this.held.size ? this.held : null, waves = this.waves.length ? this.waves : null;
     const box = () => div().size(s).rounded(5).flex().items_center().justify_center();
@@ -255,10 +281,11 @@ export default class Mines extends View {
       const shade = (x + y) % 2;
       let el;
       if (mine && (open || (lost && !g.flag[i]))) {
-        el = box().bg(g.hit === i ? t.blocked : p.mine).child(image(art("mine")).size(mark));
+        el = box().bg(g.hit === i ? t.blocked : p.mine).child(image(art(skin.mine)).size(mark));
       } else if (open) {
         el = box();
-        if (counts[i]) el.text_size(size).font_bold().text_color(t[NUMBERS[counts[i]]]).child(String(counts[i]));
+        if (counts[i] && kitty) el.child(svg(art(`paw-${counts[i]}`)).size(paw).text_color(t[NUMBERS[counts[i]]]));
+        else if (counts[i]) el.text_size(size).font_bold().text_color(t[NUMBERS[counts[i]]]).child(String(counts[i]));
       } else {
         const c = tiles[shade];
         el = g.flag[i] ? box().child(this.flag(i, mark, lost && !mine)) : div().size(s).rounded(5);
@@ -277,7 +304,7 @@ export default class Mines extends View {
 
   // A flag; a new one drops in. After a loss, one with no mine under it is faded.
   flag(i, mark, wrong) {
-    const pic = image(art("flag")).size(mark), drop = this.drops.get(i);
+    const pic = image(art(this.skin.flag)).size(mark), drop = this.drops.get(i);
     if (wrong) return pic.opacity(0.35);
     if (!drop) return pic;
     return div().id(`flag${drop.id}`).relative().size(mark).top(drop.go ? 0 : -12).opacity(drop.go ? 1 : 0)
@@ -358,8 +385,8 @@ export default class Mines extends View {
 
   message(t, g) {
     if (g.status === "won") return [t.ansi2, this.record ? `Cleared in ${clock(g.elapsed)}. Best time!` : `Cleared in ${clock(g.elapsed)}!`];
-    if (g.status === "lost") return [t.blocked, "Boom! Click the cat to try again."];
-    return [t.dim, "Right click: flag. Click a number: open around it."];
+    if (g.status === "lost") return [t.blocked, this.skin.lost];
+    return [t.dim, this.skin.hint];
   }
 
   render(_cx) {
@@ -368,8 +395,9 @@ export default class Mines extends View {
     const [color, text] = this.message(t, g);
     return v_flex().id("kitty-mines").relative().size_full().min_h(0).rounded(10).overflow_hidden().bg(t.background).border_1().border_color(t.border).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().font_semibold().child("Minesweeper"))
+        .child(div().min_w(0).truncate().font_semibold().child("Minesweeper"))
         .child(div().flex_1())
+        .child(this.kittySwitch(t))
         .child(this.button(t, "mines-new", "New game", (cx) => this.restart(cx))))
       .child(v_flex().flex_1().min_h(0).p(12).gap(10)
         .child(this.levels(t))

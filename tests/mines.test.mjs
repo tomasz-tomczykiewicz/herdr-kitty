@@ -175,3 +175,14 @@ test("sparks stay in reach; confetti starts inside and falls out of the panel", 
   for (const s of sparks(20, 80, seeded(4))) assert.ok(Math.hypot(s.x, s.y) <= 80 && s.size >= 3 && s.color < 3);
   for (const c of confetti(50, 360, 700, seeded(4))) assert.ok(c.x >= 0 && c.x <= 360 && c.y > 700 && c.delay + c.ms <= 3300 && c.color < 6);
 });
+
+test("Kitty mode: every picture it needs is there; paws take the theme's color and each digit differs", () => {
+  const src = readFileSync(`${APP}/mods/kitty-mines/main.js`, "utf8");
+  const pic = (name) => readFileSync(`${APP}/mods/kitty-mines/${name}.svg`, "utf8");
+  const names = [...src.matchAll(/\{ flag: "([^"]+)", mine: "([^"]+)"/g)].flatMap((m) => [m[1], m[2]]);
+  assert.deepEqual(names, ["flag", "mine", "fish", "cat-hiss"]);
+  for (const name of names) assert.ok(pic(name).startsWith("<svg"), name);
+  const paws = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => pic(`paw-${n}`));
+  assert.equal(new Set(paws).size, 8);
+  for (const p of paws) assert.deepEqual([...p.matchAll(/fill="([^"]+)"/g)].map((m) => m[1]), ["#000"]);
+});
