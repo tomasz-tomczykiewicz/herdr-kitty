@@ -69,6 +69,12 @@ function statusColor(status) {
   if (/progress|doing|w trakcie|todo|to do/.test(s)) return "#58a6ff";
   return "#8b949e";
 }
+// An issue status's color: by its words, else by GitHub's category for it.
+const CATEGORY = { completed: "#3fb950", started: "#58a6ff", canceled: "#8b949e", backlog: "#8b949e", unstarted: "#8b949e" };
+function issueStatusColor(status) {
+  const c = statusColor(status.name);
+  return c !== "#8b949e" ? c : CATEGORY[status.category] ?? c;
+}
 const AGENT = { working: ["working", "working"], blocked: ["needs you", "blocked"], done: ["done", "done"], idle: ["idle", "dim"] };
 
 function readJSON(key) {
@@ -354,8 +360,11 @@ export default class Session extends View {
     if (st?.error) pills.push(this.pill("no status", "#8b949e"));
     else if (!st) pills.push(this.pill("…", "#8b949e"));
     else {
-      if (ISSUE[st.state]) pills.push(this.pill(...ISSUE[st.state]));
-      for (const p of st.projects ?? []) if (p.status) pills.push(this.pill(p.status, statusColor(p.status)).tooltip(p.title));
+      // The issue's own status ("In review") when it has one, else open / closed / not planned.
+      if (st.status) pills.push(this.pill(st.status.name, issueStatusColor(st.status)).tooltip("Issue status"));
+      else if (ISSUE[st.state]) pills.push(this.pill(...ISSUE[st.state]));
+      // Each Project's column, unless it says the same.
+      for (const p of st.projects ?? []) if (p.status && p.status !== st.status?.name) pills.push(this.pill(p.status, statusColor(p.status)).tooltip(p.title));
     }
     const where = [(st?.projects ?? []).map((p) => p.title).join(", "), i.repo.split("/")[1]].filter(Boolean).join(" · ");
     return v_flex().id(`issue-${i.url}`).gap(8).p(10).rounded(10).bg(t.raised).border_1().border_color(t.border)

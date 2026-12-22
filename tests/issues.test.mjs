@@ -64,12 +64,15 @@ test("issues: stan przechodzi przez state()", () => {
 test("issueStatus: stan, powód zamknięcia i status z GitHub Project", () => {
   const res = (issue) => ({ data: { repository: { issue } } });
   assert.deepEqual(issueStatus(res({ title: "A", state: "OPEN", stateReason: null, projectItems: { nodes: [{ project: { title: "Board" }, fieldValueByName: { name: "In progress" } }, { project: { title: "Other" }, fieldValueByName: null }] } })),
-    { title: "A", state: "open", projects: [{ title: "Board", status: "In progress" }, { title: "Other", status: null }] });
+    { title: "A", state: "open", status: null, projects: [{ title: "Board", status: "In progress" }, { title: "Other", status: null }] });
   assert.equal(issueStatus(res({ title: "B", state: "CLOSED", stateReason: "COMPLETED", projectItems: { nodes: [] } })).state, "closed");
   assert.equal(issueStatus(res({ title: "C", state: "CLOSED", stateReason: "NOT_PLANNED", projectItems: { nodes: [] } })).state, "not_planned");
   assert.equal(issueStatus(res({ title: "D", state: "CLOSED", stateReason: "DUPLICATE" })).state, "not_planned");
   assert.equal(issueStatus({ data: { repository: { issue: null } }, errors: [{ type: "NOT_FOUND" }] }), null);
   assert.equal(issueStatus(null), null);
+  assert.deepEqual(issueStatus(res({ title: "E", state: "OPEN", status: { name: "In review", category: { key: "started" } }, projectItems: { nodes: [] } })).status, { name: "In review", category: "started" });
+  assert.equal(issueStatus(res({ title: "F", state: "OPEN", projectItems: { nodes: [] } })).status, null);
+  assert.match(ISSUE_QUERY, /status\{name category\{key\}\}/);
   assert.match(ISSUE_QUERY, /projectItems/);
   assert.match(ISSUE_QUERY, /fieldValueByName\(name: ?\\?"Status\\?"\)/);
 });
