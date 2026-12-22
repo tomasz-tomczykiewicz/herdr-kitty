@@ -380,10 +380,10 @@ export function unresolvedThreads(res) {
 }
 
 // An issue's state and where it sits in GitHub Projects (`gh api graphql -F o= -F r= -F n=`).
-export const ISSUE_QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){title state stateReason status{name category{key}} projectItems(first:10){nodes{project{title} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}';
+export const ISSUE_QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){title state stateReason projectItems(first:10){nodes{project{title} fieldValueByName(name:"Status"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}}}';
 
-// GraphQL answer → {title, state: "open" | "closed" | "not_planned", status: {name, category} | null, projects: [{title, status}]};
-// null when there is no such issue. status: the issue's own GitHub status ("In review"), apart from any Project's column.
+// GraphQL answer → {title, state: "open" | "closed" | "not_planned", projects: [{title, status}]}; null when there is no such issue.
+// GitHub also has a status of the issue's own, apart from the Project's column; it's left out on purpose.
 export function issueStatus(res) {
   const i = res?.data?.repository?.issue;
   if (!i || typeof i !== "object") return null;
@@ -391,6 +391,5 @@ export function issueStatus(res) {
   const nodes = Array.isArray(i.projectItems?.nodes) ? i.projectItems.nodes : [];
   const projects = nodes.filter((n) => typeof n?.project?.title === "string")
     .map((n) => ({ title: n.project.title, status: typeof n.fieldValueByName?.name === "string" ? n.fieldValueByName.name : null }));
-  const status = typeof i.status?.name === "string" ? { name: i.status.name, category: i.status.category?.key ?? null } : null;
-  return { title: i.title ?? "", state, status, projects };
+  return { title: i.title ?? "", state, projects };
 }
