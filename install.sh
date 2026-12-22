@@ -5,12 +5,13 @@ REPO="$(cd "$(dirname "$0")" && pwd)"
 APP="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 [ -d "$APP" ] || { echo "No Herdr home at $APP: open Herdr.app once first." >&2; exit 1; }
 
-echo "1/5 Mods and layout"
-mkdir -p "$APP/mods" "$APP/layouts"
+echo "1/5 Mods, layout and themes"
+mkdir -p "$APP/mods" "$APP/layouts" "$APP/themes"
 for m in kitty-agents kitty-bar kitty-session kitty-simulator kitty-tabs kitty-toast; do
   rsync -a --exclude 'gpui-kit.d.ts' --exclude 'jsconfig.json' "$REPO/mods/$m/" "$APP/mods/$m/"
 done
 cp "$REPO/layouts/kitty.json" "$APP/layouts/kitty.json"
+cp "$REPO"/themes/*.json "$APP/themes/" # picked in Settings → Theme
 
 echo "2/5 Shortcuts (Cmd+1…9, Cmd+Shift+T) in keys.json"
 [ -f "$APP/keys.json" ] && cp "$APP/keys.json" "$APP/keys.json.bak-kitty"
