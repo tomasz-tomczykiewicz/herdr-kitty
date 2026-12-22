@@ -10,7 +10,7 @@ A personal customization of [Herdr.app](https://herdr.dev), the desktop app, for
 
 ### Agents list (left)
 - **Kittens.** Each agent gets its own cat (16 breeds plus a bow or a hat), and the cat hops while the agent works.
-- **Three-line rows.** The first line is the task. The second is the folder the agent runs in now (whole path and git branch on hover), its hc name (the one for `hc attach <name>`), a `⌘` slot and the time since the last change. The third holds its tags. Rows are grouped by priority: *Needs you*, *Done*, *Working*, *Idle*. Sub-agents with a terminal of their own get the same three lines.
+- **Three-line rows.** The first line is the task. The second is the folder the agent runs in now (whole path and git branch on hover), its hc name (the one for `hc attach <name>`), its terminal ID (`t141`, which `hc attach` takes too), a `⌘` slot and the time since the last change. The third holds its tags. Rows are grouped by priority: *Needs you*, *Done*, *Working*, *Idle*. Sub-agents with a terminal of their own get the same three lines.
 - **Sub-agents.** Claude Code sub-agents are nested under their agent, with a ✓ when they finish. A teammate whose turn ended counts as finished too.
 - **Move under….** Right click → *Move under…* puts an agent in another agent's tree, as if that one had started it.
 - **Tags.** Right click → *New tag…*, or click a tag in the menu to add or remove it. An agent can have several. Its first tag colors a bar on its left, and the bar runs along all its sub-agents. Tags can be renamed, recolored and deleted.
