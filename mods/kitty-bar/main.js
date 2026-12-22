@@ -137,8 +137,8 @@ export default class Bar extends View {
       ? Math.max(10, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 10;
     const panel = find(root, "panel"), body = find(root, "panel-body");
-    // kitty: the Session and Simulator panels are always offered, next to the shipped ones.
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "session", "simulator"];
+    // kitty: the Session, Simulator and Minesweeper panels are always offered, next to the shipped ones.
+    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "session", "simulator", "mines"];
     const space = focused()?.space ?? null;
     this.syncPanel(space, panel, body, enabled);
     const stop = (_e, cx) => cx.stop_propagation();
@@ -162,6 +162,7 @@ export default class Bar extends View {
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .child(panelButton("session", "Session", "mods/kitty-bar/session.svg"))
       .child(panelButton("simulator", "Apple Simulator", "mods/kitty-bar/simulator.svg"))
+      .child(panelButton("mines", "Minesweeper", "mods/kitty-bar/mines.svg"))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/kitty-bar/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/kitty-bar/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/kitty-bar/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

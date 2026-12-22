@@ -143,6 +143,13 @@
                       "content": {
                         "mod": "kitty-simulator"
                       }
+                    },
+                    {
+                      "id": "mines",
+                      "type": "block",
+                      "content": {
+                        "mod": "kitty-mines"
+                      }
                     }
                   ],
                   "active": "files"
